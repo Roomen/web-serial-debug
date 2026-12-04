@@ -191,11 +191,15 @@ assert.strictEqual(sandbox.window.ProtocolDownlink.encodeFieldValue('ascii', '',
 		'serial-protocol-down-preset-search', 'serial-protocol-down-preset-search-clear',
 		'serial-protocol-down-desc', 'serial-protocol-down-param-group',
 		'serial-protocol-down-param-val', 'serial-protocol-down-param-sel',
+		'serial-protocol-down-param-suggestions',
 		'serial-protocol-down-param-label', 'serial-protocol-down-param-unit',
 		'serial-protocol-down-param-multi',
 	]
 	const dom = {}
-	for (const id of ids) dom[id] = mkEl(id.includes('sel') || id.includes('preset') && !id.includes('search') && !id.includes('desc') || id.endsWith('func') ? 'select' : 'input')
+	for (const id of ids) {
+		dom[id] = mkEl(id.includes('sel') || id.includes('preset') && !id.includes('search') && !id.includes('desc') || id.endsWith('func') ? 'select' : 'input')
+		dom[id].id = id
+	}
 	const sent = []
 	const errs = []
 	const uiDoc = {
@@ -272,6 +276,45 @@ assert.strictEqual(sandbox.window.ProtocolDownlink.encodeFieldValue('ascii', '',
 	dom['serial-protocol-send'].click()
 	assert.strictEqual(sent.length, 0, '不允许空的预设留空点下发绝不能误发上一条指令')
 	assert.ok(errs.some(m => m.includes('请先生成HEX再下发')))
+
+	const selectPreset = (name) => {
+		dom['serial-protocol-down-preset'].value = name
+		dom['serial-protocol-down-preset'].dispatchEvent({ type: 'change' })
+	}
+	const input = dom['serial-protocol-down-param-val']
+	const preview = () => sandbox.window.skParseFrame(dom['serial-protocol-down-preview'].value, {})
+	selectPreset('设置 LCD 显示单位')
+	assert.strictEqual(input.value, '00')
+	assert.strictEqual(input.attrs.list, 'serial-protocol-down-param-suggestions')
+	assert.deepStrictEqual(dom[input.attrs.list].children.map(option => option.value).sort(), ['00', '01', '10', '11'])
+	for (const value of ['00', '01', '10', '11', '02', '03', '04', '20', '80', 'ff']) {
+		input.value = value
+		input.dispatchEvent({ type: 'input' })
+		const parsed = preview()
+		assert.strictEqual(parsed.fields['功能码'].value, 0x01)
+		assert.strictEqual(parsed.tlv[0].tag, 3)
+		assert.strictEqual(parsed.tlv[0].items[0].id, 45)
+		assert.deepStrictEqual(parsed.tlv[0].items[0].raw, [parseInt(value, 16)])
+	}
+	for (const invalid of ['', 'F', 'FF FF', '100', 'GG']) {
+		input.value = invalid
+		input.dispatchEvent({ type: 'input' })
+		assert.strictEqual(dom['serial-protocol-down-preview'].value, '')
+	}
+	selectPreset('配置APN')
+	assert.strictEqual(input.attrs.list, undefined)
+	dom['serial-protocol-down-func'].value = '0x03'
+	dom['serial-protocol-down-func'].dispatchEvent({ type: 'change' })
+	for (const [name, id, raw] of [
+		['查询终端参数', 3, []], ['查询 LCD 显示单位', 0, [3, 45].concat(Array(30).fill(0xff))],
+	]) {
+		selectPreset(name)
+		const parsed = preview()
+		assert.strictEqual(parsed.fields['功能码'].value, 0x03)
+		assert.strictEqual(parsed.tlv[0].tag, 10)
+		assert.strictEqual(parsed.tlv[0].items[0].id, id)
+		assert.deepStrictEqual(Array.from(parsed.tlv[0].items[0].raw), raw)
+	}
 }
 
 // 6. Tag40 蜂窝搜网参数查询与锁定配置编解码、校验与上行解析

@@ -145,6 +145,41 @@ const tag = (t, items) => { let p = []; items.forEach(it => { p = p.concat(it) }
 	assert.ok(PV.render(m).includes('pv-grid'))
 }
 
+{
+	const cases = [
+		[0x00, ['m³、m³/h', '℃', 'MPa', 'bit7 预留:0（默认）']],
+		[0x11, ['US gal、US GPM', '℉', 'MPa']],
+		[0x02, ['Imp gal、Imp GPM（预留）']],
+		[0x03, ['ft³、US GPM（预留）']],
+		[0x04, ['L、m³/h（预留）']],
+		[0x20, ['kPa（预留）']],
+		[0x40, ['bar（预留）']],
+		[0x80, ['bit7 预留:1（预留，非默认）']],
+		[0xFF, ['15（预留）', '℉', 'psi（预留）', 'bit7 预留:1（预留，非默认）']],
+	]
+	for (const [value, fields] of cases) {
+		const parsed = window.skParseFrame(sekUp(0x83, tag(3, [[45, value], [40, 1]])))
+		assert.ok(parsed.ok)
+		assert.deepEqual(J(parsed.tlv[0].items.map(item => item.id)), [45, 40])
+		const item = parsed.tlv[0].items[0]
+		assert.deepEqual(J(item.raw), [value])
+		const label = '0x' + value.toString(16).toUpperCase().padStart(2, '0')
+		const view = PV.render(window.skLogView(parsed))
+		const detail = window.skFormatFrame(parsed)
+		const map = window.skByteMap(parsed)
+		assert.equal(map[29].grp, map[30].grp)
+		assert.notEqual(map[30].grp, map[31].grp)
+		for (const text of [item.decoded, view, detail, map[30].tip]) {
+			for (const field of [label, ...fields]) assert.ok(text.includes(field), text)
+		}
+	}
+	const ack = window.skParseFrame(sekUp(0x81, tag(3, [[45, 3]])))
+	assert.equal(ack.tlv[0].items[0].resultCode, 3)
+	assert.match(PV.render(window.skLogView(ack)), /pv-bad">无效参数（结果码 3）/)
+	assert.match(window.skFormatFrame(ack), /无效参数（结果码 3）/)
+	assert.match(window.skByteMap(ack)[30].tip, /无效参数（结果码 3）/)
+}
+
 // ---- 工装 gz ----
 {
 	const gz = window.gzBuildDownFrame({ cmd: 0x05 }).frame

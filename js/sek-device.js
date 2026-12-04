@@ -42,6 +42,7 @@
 		'1:5': { copy: true }, '1:10': { copy: true }, '1:12': { copy: true },
 		'3:7': { note: '驻网后由模组回填，写入值可能被模组覆盖' },
 		'3:18': { note: '设置口径会按口径重置过流 / 反流阈值' },
+		'3:45': { group: 'lcd-unit', note: '仅改变 LCD 显示；不支持的值或无 LCD 设备返回结果码 3（无效参数）' },
 		'37:0': { copy: true, note: 'M95 等新固件为只读 8 位大写 Hex（MCU UID 哈希），表号经 0xFF 扫描响应广播' },
 	}
 
@@ -157,6 +158,7 @@
 		}
 		if (param.type === 'hexbytes') {
 			const len = param.fillLen || param.length
+			if (param.exactLength) return { maxLen: len * 2, pattern: '[0-9a-fA-F]{' + len * 2 + '}', hint: param.placeholder, suggestions: param.suggestions, confirm: DANGER[k] }
 			return { maxLen: len ? len * 3 + 16 : 256, pattern: '[0-9a-fA-F :\\-]+', hint: param.placeholder || (param.label + (len ? '（' + len + 'B HEX）' : '')), confirm: DANGER[k] }
 		}
 		if (param.type === 'largeFlow') return { maxLen: 32, pattern: '[0-9]+(?:\\.[0-9]+)?', hint: '底度 (m³)，先读取当量', confirm: DANGER[k] }
@@ -238,6 +240,8 @@
 	const groups = GROUP_TAGS.filter(function (g) { return queryIdFor(g[1]) != null }).map(function (g) {
 		return { id: g[0], title: TAG_NAME[g[1]] || ('Tag' + g[1]), request: { tag: g[1], query: queryIdFor(g[1]) } }
 	})
+	const allGroupIds = groups.map(function (g) { return g.id })
+	if (seen['3:45']) groups.push({ id: 'lcd-unit', title: 'LCD 显示单位', request: { tag: 3, query: 0, id: 45 } })
 
 	function funcOf(parsed) {
 		const f = parsed && parsed.fields ? parsed.fields['功能码'] : null
@@ -361,7 +365,7 @@
 			const hex = s.replace(/[\s:-]/g, '').toUpperCase()
 			if (!hex.length || hex.length % 2 !== 0) return undefined
 			const len = param.fillLen || param.length
-			if (len != null && hex.length / 2 > len) return undefined
+			if (len != null && (param.exactLength ? hex.length / 2 !== len : hex.length / 2 > len)) return undefined
 			const bytes = []
 			for (let i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16))
 			if (len != null) while (bytes.length < len) bytes.push(0x00)
@@ -431,7 +435,8 @@
 	function buildRequest(group) {
 		const req = group && group.request
 		if (!req || req.query == null) throw new Error('该组没有查询 ID')
-		return buildDown({ funcCode: '0x03', tlv: [{ tag: 10, items: [{ id: req.query, value: [] }] }] })
+		const value = req.query === 0 && req.id != null ? [req.tag, req.id].concat(Array(30).fill(0xff)) : []
+		return buildDown({ funcCode: '0x03', tlv: [{ tag: 10, items: [{ id: req.query, value: value }] }] })
 	}
 
 	function buildDown(opts) {
@@ -444,7 +449,9 @@
 	function matchReply(group, parsed) {
 		const req = group && group.request
 		if (!req || !parsed || parsed.dir !== 'up' || funcOf(parsed) !== QUERY_ACK) return false
-		return (parsed.tlv || []).some(function (blk) { return blk.tag === req.tag && !blk.error })
+		return (parsed.tlv || []).some(function (blk) {
+			return blk.tag === req.tag && !blk.error && (req.id == null || (blk.items || []).some(function (item) { return item.id === req.id && !item.partial }))
+		})
 	}
 
 	function baseLitersFrom(get) {
@@ -462,6 +469,12 @@
 		}
 		if (param && param.type === 'largeFlow' && typeof raw === 'string') return raw + ' m³'
 		if (param && param.type === 'hexbytes' && typeof raw === 'string') {
+			if (k === '3:45') {
+				const c = codec()
+				const byte = parseInt(raw, 16)
+				if (c && c.renderValue && Number.isInteger(byte) && byte >= 0 && byte <= 0xff) return c.renderValue(schemaDef(3, 45), [byte])
+				return raw
+			}
 			if (k === '3:20') {
 				const d = raw.replace(/\s+/g, '')
 				if (/^\d{14}$/.test(d)) {
@@ -525,7 +538,7 @@
 		timeoutMs: 5000,
 		fields: fields,
 		groups: groups,
-		readSets: { status: STATUS_GROUPS.filter(function (g) { return GROUP_OF_TAG[g] != null && TAG_GROUP[GROUP_OF_TAG[g]] }), all: groups.map(function (g) { return g.id }) },
+		readSets: { status: STATUS_GROUPS.filter(function (g) { return GROUP_OF_TAG[g] != null && TAG_GROUP[GROUP_OF_TAG[g]] }), all: allGroupIds },
 		status: status,
 		categories: categories,
 		buildRequest: buildRequest,
