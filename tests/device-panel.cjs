@@ -1272,14 +1272,14 @@ test('write panel: 确认合并、处理中不自动回读、组归属不明、�
 	pump.stop()
 })
 
-test('sek: LCD 参数支持整组读取、按项查询及写入任意一个字节', () => {
+test('sek: LCD 参数支持整组读取、按项查询及独立位域编码', () => {
 	const win = loadSek()
 	const dev = Reg.normalizeDevice(win.SekDevice, { id: 'sek' })
 	const key = '3:45'
 	const field = dev.fieldMap[key]
 	assert.ok(dev.categories.find(group => group.id === 'tag3').keys.includes(key))
 	assert.equal(field.write.options, null)
-	assert.deepEqual(Object.keys(field.write.suggestions).sort(), ['00', '01', '10', '11'])
+	assert.deepEqual(field.write.fields.map(part => part.label), ['流量/体积', '温度', '压力'])
 	const whole = dev.groups.find(group => group.id === 'param')
 	const specific = dev.groups.find(group => group.id === field.group)
 	assert.ok(dev.readSets.all.includes(whole.id))
@@ -1293,9 +1293,15 @@ test('sek: LCD 参数支持整组读取、按项查询及写入任意一个字�
 	assert.equal(dev.matchReply(specific, parseUp(0x83, [[45, []]])), false)
 	const wholeReply = parseUp(0x83, [[40, [0]], [45, [0x11]]])
 	assert.equal(dev.matchReply(whole, wholeReply), true)
-	assert.equal(dev.extract(wholeReply)[key], '11')
-	assert.match(M.formatValue(dev, key, '11'), /0x11.*US GPM.*℉.*MPa/)
-	assert.match(M.formatValue(dev, key, '80'), /0x80.*bit7 预留:1/)
+	assert.ok(M.sameValue(dev.extract(wholeReply)[key], [1, 1, 0]))
+	assert.match(M.formatValue(dev, key, [1, 1, 0]), /0x11.*US GPM.*℉.*MPa/)
+	assert.match(M.formatValue(dev, key, [2, 0, 0]), /0x02.*Imp gal、Imp GPM bit4 温度:℃/)
+	assert.match(M.formatValue(dev, key, [2, 1, 0]), /0x12.*Imp gal、Imp GPM bit4 温度:℉/)
+	assert.match(M.formatValue(dev, key, [2, 1, 3]), /0x72.*Imp GPM.*℉.*压力:3（预留）/)
+	assert.match(M.formatValue(dev, key, [3, 0, 0]), /0x03.*流量\/体积:3（预留）/)
+	assert.match(M.formatValue(dev, key, '11'), /0x11.*US GPM/)
+	assert.equal(dev.format(key, '1, 1, 0'), '1, 1, 0')
+	assert.ok(M.sameValue(dev.parseInput(field, '1, 1, 0'), [1, 1, 0]))
 	for (const invalid of ['GG', '100', '-1']) assert.equal(dev.format(key, invalid), invalid)
 	const descCodec = win.skDescCodec
 	try {
@@ -1305,17 +1311,19 @@ test('sek: LCD 参数支持整组读取、按项查询及写入任意一个字�
 		win.skDescCodec = descCodec
 	}
 	for (let value = 0; value <= 0xff; value++) {
-		const typed = value.toString(16).padStart(2, '0')
-		const expected = M.inputValue(dev, field, typed)
+		const parts = [value & 15, (value >> 4) & 1, (value >> 5) & 3]
+		const readback = parseUp(0x83, [[45, [value]]])
+		assert.equal(dev.matchReply(specific, readback), true)
+		assert.ok(M.sameValue(dev.extract(readback)[key], parts))
+		if (!Object.hasOwn(field.write.fields[0].options, parts[0])) continue
+		const expected = M.inputValue(dev, field, parts.join('， '))
+		assert.ok(M.sameValue(expected, parts))
 		const parsed = win.skParseFrame(dev.buildWrite(field, expected, { get: () => undefined }))
 		assert.equal(parsed.fields['功能码'].value, 0x01)
 		assert.equal(parsed.tlv[0].items[0].id, 45)
-		assert.deepEqual(Array.from(parsed.tlv[0].items[0].raw), [value])
-		const readback = parseUp(0x83, [[45, [value]]])
-		assert.equal(dev.matchReply(specific, readback), true)
-		assert.equal(dev.extract(readback)[key], expected)
+		assert.deepEqual(Array.from(parsed.tlv[0].items[0].raw), [value & 0x7f])
 	}
-	for (const invalid of ['', '1', '100', 'FF FF', 'GG']) {
+	for (const invalid of ['', '1', '1,1', '1,1,0,0', '4,1,0', '0,2,0', '0,1,4']) {
 		assert.equal(dev.parseInput(field, invalid), undefined)
 		assert.throws(() => M.inputValue(dev, field, invalid))
 	}
@@ -1341,7 +1349,7 @@ test('sek panel: Tag3 仅自动读取整组，手动读取 LCD 时保留已读�
 		setTimeout: fake.env.setTimeout,
 	}
 	const source = fs.readFileSync(path.join(ROOT, 'js/device-panel.js'), 'utf8')
-	vm.runInNewContext(source.replace('window.DevicePanel = {', 'window.DevicePanel = { _testAutoRead: autoReadCategory, _testRows: renderParamRows, _testCtx: ctx, _testPump: makePump,'), sandbox)
+	vm.runInNewContext(source.replace('window.DevicePanel = {', 'window.DevicePanel = { _testAutoRead: autoReadCategory, _testRows: renderParamRows, _testCtx: ctx, _testPump: makePump, _testWriteText: writeText,'), sandbox)
 	const panel = sandbox.window.DevicePanel
 	const pump = panel._pumps.S = panel._testPump('S')
 	const context = panel._testCtx()
@@ -1372,7 +1380,57 @@ test('sek panel: Tag3 仅自动读取整组，手动读取 LCD 时保留已读�
 	assert.equal(grid.children.length, dev.categories.find(category => category.id === 'tag3').keys.length)
 	fake.rx('S', sekUp(win, 0x83, [[3, [[45, [0x11]]]]]))
 	await flush()
-	assert.equal(M.reading(context.L, '3:45').raw, '11')
+	const key = '3:45'
+	assert.ok(M.sameValue(M.reading(context.L, key).raw, [1, 1, 0]))
+	const walk = node => [node, ...(node.children || []).flatMap(walk)]
+	const editor = fieldKey => {
+		const row = renderRows().find(node => node.className === 'dp-pgrid').children.find(node => node.attrs['data-key'] === fieldKey)
+		const nodes = walk(row)
+		return { row, selects: nodes.filter(node => node.name === 'select'), commit: nodes.find(node => node.textContent === '写入'), preview: nodes.find(node => node.className === 'dp-ph dp-write-preview') }
+	}
+	const selected = controls => controls.selects.map(select => select.value)
+	const change = (controls, index, value) => {
+		controls.selects[index].value = value
+		controls.selects[index].events.change()
+	}
+	const controls = editor(key)
+	assert.deepEqual(selected(controls), ['1', '1', '0'])
+	change(controls, 0, '2')
+	assert.match(controls.preview.textContent, /^预览：0x12/)
+	change(controls, 2, '3')
+	assert.equal(context.L.drafts[key], '2,1,3')
+	assert.match(controls.preview.textContent, /^预览：0x72/)
+	assert.match(controls.row.className, /is-dirty/)
+	assert.equal(controls.commit.disabled, false)
+	change(controls, 2, '0')
+	change(controls, 0, '1')
+	assert.equal(context.L.drafts[key], undefined)
+	assert.equal(controls.preview.textContent, '')
+	assert.doesNotMatch(controls.row.className, /is-dirty/)
+	assert.equal(controls.commit.disabled, true)
+	controls.selects[2].events.keydown({ key: 'Enter' })
+	assert.deepEqual(queryIds(), [3, 0], '无草稿时 Enter 不下发')
+
+	fake.rx('S', sekUp(win, 0x83, [[3, [[23, [34]], [45, [0x11]]]]]))
+	const snapshot = JSON.parse(JSON.stringify(M.exportSnapshot(context.L, dev, panel._testWriteText)))
+	assert.equal(snapshot.values[key].text, '1, 1, 0')
+	assert.equal(snapshot.values['3:23'].text, '1, 2')
+	fake.rx('S', sekUp(win, 0x83, [[3, [[23, [0]], [45, [0x06]]]]]))
+	const unknown = editor(key)
+	assert.deepEqual(selected(unknown), ['6', '0', '0'])
+	assert.ok(unknown.selects[0].children.some(option => option.attrs.value === '6' && option.textContent === '6（当前值）'))
+	assert.match(M.formatValue(dev, key, [6, 0, 0]), /0x06.*6（预留）/)
+	change(unknown, 1, '1')
+	assert.equal(unknown.selects[0].value, '6')
+	assert.equal(unknown.commit.disabled, true)
+	change(unknown, 1, '0')
+	assert.equal(context.L.drafts[key], undefined)
+	const rows = M.compareSnapshot(context.L, dev, context.gen, snapshot)
+	assert.equal(rows.find(row => row.field.key === key).state, 'different')
+	assert.equal(rows.find(row => row.field.key === '3:23').state, 'different')
+	M.applySnapshot(context.L, rows)
+	assert.deepEqual(selected(editor(key)), ['1', '1', '0'])
+	assert.deepEqual(selected(editor('3:23')), ['1', '2'])
 	pump.stop()
 })
 

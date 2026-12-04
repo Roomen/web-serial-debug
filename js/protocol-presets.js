@@ -91,9 +91,12 @@ window.SK_DOWN_PRESETS = [
 	{
 		group: '参数设置-计量参数 (0x01)',
 		items: [
-			{ name: '设置 LCD 显示单位', func: '0x01', desc: 'Tag3-ID45 仅影响 LCD 显示，不改变上报或内部参数单位。不支持的值或无 LCD 设备返回结果码 3（无效参数）。',
-				param: { label: '单位 HEX', type: 'hexbytes', length: 1, exactLength: true, default: '00', placeholder: '任意 1 字节 HEX（00–FF）',
-					suggestions: { '00': '公制', '01': '美制流量 + ℃', '10': '公制流量 + ℉', '11': '全美制' } },
+			{ name: '设置 LCD 显示单位', func: '0x01', desc: 'Tag3-ID45 仅影响 LCD 显示，不改变上报或内部参数单位。设备未显示的维度静默保留，已显示维度不支持的值或无 LCD 设备返回结果码 3（无效参数）。',
+				param: { type: 'multi', fields: [
+					{ label: '流量/体积', type: 'enum', bits: [3, 0], default: '0', width: '150px', options: { 0: 'm³、m³/h', 1: 'US gal、US GPM', 2: 'Imp gal、Imp GPM', 3: '3（预留）' } },
+					{ label: '温度', type: 'enum', bits: [4, 4], default: '0', width: '76px', options: { 0: '℃', 1: '℉' } },
+					{ label: '压力', type: 'enum', bits: [6, 5], default: '0', width: '108px', options: { 0: 'MPa', 1: '1（预留）', 2: '2（预留）', 3: '3（预留）' } }
+				] },
 				tlv: [{ tag: 3, items: [{ id: 45 }] }] },
 			{ name: '设置计量底度', func: '0x01', desc: 'Tag3-ID17 计量底度(L)',
 				param: { label: '底度(L)', type: 'uint32le', default: '0' },

@@ -167,12 +167,11 @@ window.SK_TAGS = {
 		{ id: 42, name: '用户表号', type: 'BYTE[20]', desc: 'ASCII' },
 		{ id: 43, name: '基表号', type: 'BYTE[20]', desc: 'ASCII' },
 		{ id: 44, name: '上报定时点', type: 'BYTE[12]', desc: '6组定时点 每组时1B+分1B' },
-		{ id: 45, name: 'LCD 显示单位配置', type: 'BYTE', desc: '默认 0x00，仅影响本机 LCD 显示，不改变协议上报或内部参数单位', dec: {
+		{ id: 45, name: 'LCD 显示单位配置', type: 'BYTE', desc: '默认 0x00，仅影响本机 LCD 显示，不改变协议上报或内部参数单位；设备未显示的物理量维度静默保留', dec: {
 			t: 'bits', showHex: true, fields: [
-				{ name: 'bit3–0 流量/体积', bits: [3, 0], map: { 0: 'm³、m³/h', 1: 'US gal、US GPM', 2: 'Imp gal、Imp GPM（预留）', 3: 'ft³、US GPM（预留）', 4: 'L、m³/h（预留）' }, unknown: '（预留）' },
+				{ name: 'bit3–0 流量/体积', bits: [3, 0], map: { 0: 'm³、m³/h', 1: 'US gal、US GPM', 2: 'Imp gal、Imp GPM' }, unknown: '（预留）' },
 				{ name: 'bit4 温度', bits: 4, map: { 0: '℃', 1: '℉' } },
-				{ name: 'bit6–5 压力', bits: [6, 5], map: { 0: 'MPa', 1: 'kPa（预留）', 2: 'bar（预留）', 3: 'psi（预留）' } },
-				{ name: 'bit7 预留', bits: 7, map: { 0: '0（默认）', 1: '1（预留，非默认）' } }
+				{ name: 'bit6–5 压力', bits: [6, 5], map: { 0: 'MPa' }, unknown: '（预留）' }
 			]
 		} }
 	],
