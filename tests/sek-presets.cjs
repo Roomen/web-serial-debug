@@ -165,7 +165,10 @@ assert.strictEqual(sandbox.window.ProtocolDownlink.encodeFieldValue('ascii', '',
 			click() { this.dispatchEvent({ type: 'click' }) },
 			appendChild(c) {
 				this.children.push(c)
-				if (c.tagName === 'OPTION') this.options.push(c)
+				if (c.tagName === 'OPTION') {
+					this.options.push(c)
+					if (c.selected) this.value = c.value
+				}
 				if (c.tagName === 'OPTGROUP') {
 					const origAppend = c.appendChild.bind(c)
 					c.appendChild = (o) => { origAppend(o); if (o.tagName === 'OPTION') this.options.push(o) }
@@ -174,7 +177,10 @@ assert.strictEqual(sandbox.window.ProtocolDownlink.encodeFieldValue('ascii', '',
 			setAttribute(k, v) { this.attrs[k] = v },
 			removeAttribute(k) { delete this.attrs[k] },
 			closest() { return null },
-			querySelector() { return null },
+			querySelector(selector) {
+				const index = /^\[data-index="(\d+)"\]$/.exec(selector)
+				return index ? this.children.flatMap(child => child.children || []).find(child => String(child.dataset.index) === index[1]) || null : null
+			},
 			querySelectorAll() { return [] },
 			focus() {},
 		}
@@ -282,27 +288,41 @@ assert.strictEqual(sandbox.window.ProtocolDownlink.encodeFieldValue('ascii', '',
 		dom['serial-protocol-down-preset'].dispatchEvent({ type: 'change' })
 	}
 	const input = dom['serial-protocol-down-param-val']
+	const unit = dom['serial-protocol-down-param-unit']
 	const preview = () => sandbox.window.skParseFrame(dom['serial-protocol-down-preview'].value, {})
+	input.setAttribute('list', 'serial-protocol-down-param-suggestions')
 	selectPreset('设置 LCD 显示单位')
-	assert.strictEqual(input.value, '00')
-	assert.strictEqual(input.attrs.list, 'serial-protocol-down-param-suggestions')
-	assert.deepStrictEqual(dom[input.attrs.list].children.map(option => option.value).sort(), ['00', '01', '10', '11'])
-	for (const value of ['00', '01', '10', '11', '02', '03', '04', '20', '80', 'ff']) {
-		input.value = value
-		input.dispatchEvent({ type: 'input' })
+	assert.strictEqual(input.style.display, 'none')
+	assert.strictEqual(input.attrs.list, undefined)
+	const multi = dom['serial-protocol-down-param-multi']
+	const selects = multi.children.map(item => item.children[1])
+	assert.deepStrictEqual(selects.map(select => select.tagName), ['SELECT', 'SELECT', 'SELECT'])
+	assert.deepStrictEqual(selects.map(select => select.options.map(option => option.textContent)), [
+		['m³、m³/h', 'US gal、US GPM', 'Imp gal、Imp GPM', '3（预留）'],
+		['℃', '℉'],
+		['MPa', '1（预留）', '2（预留）', '3（预留）'],
+	])
+	assert.strictEqual(unit.textContent, '= 0x00')
+	for (const [values, byte] of [[[1, 0, 0], 0x01], [[0, 1, 0], 0x10], [[2, 0, 0], 0x02], [[2, 1, 0], 0x12], [[2, 1, 3], 0x72], [[3, 0, 0], 0x03]]) {
+		values.forEach((value, index) => { selects[index].value = String(value) })
+		selects[0].dispatchEvent({ type: 'change' })
 		const parsed = preview()
 		assert.strictEqual(parsed.fields['功能码'].value, 0x01)
 		assert.strictEqual(parsed.tlv[0].tag, 3)
 		assert.strictEqual(parsed.tlv[0].items[0].id, 45)
-		assert.deepStrictEqual(parsed.tlv[0].items[0].raw, [parseInt(value, 16)])
+		assert.deepStrictEqual(parsed.tlv[0].items[0].raw, [byte])
+		assert.strictEqual(unit.textContent, '= 0x' + byte.toString(16).toUpperCase().padStart(2, '0'))
 	}
-	for (const invalid of ['', 'F', 'FF FF', '100', 'GG']) {
-		input.value = invalid
-		input.dispatchEvent({ type: 'input' })
-		assert.strictEqual(dom['serial-protocol-down-preview'].value, '')
-	}
-	selectPreset('配置APN')
-	assert.strictEqual(input.attrs.list, undefined)
+	const lcd = presets.flatMap(group => group.items).find(preset => preset.name === '设置 LCD 显示单位')
+	for (const value of [0, 1, 2, 3]) assert.strictEqual(codec.settingNumber(lcd.param.fields[0], String(value)), value)
+	for (const invalid of ['', '1.5', '4', '15', '16', '-1']) assert.throws(() => codec.settingNumber(lcd.param.fields[0], invalid), /有效选项/)
+	selectPreset('设置上报时间参数')
+	assert.strictEqual(unit.textContent, '')
+	assert.strictEqual(unit.style.display, 'none')
+	selectPreset('设置通信方式')
+	assert.strictEqual(unit.textContent, '= 0x00')
+	selectPreset('设置 LCD 显示单位')
+	assert.strictEqual(unit.textContent, '= 0x00')
 	dom['serial-protocol-down-func'].value = '0x03'
 	dom['serial-protocol-down-func'].dispatchEvent({ type: 'change' })
 	for (const [name, id, raw] of [

@@ -147,31 +147,33 @@ const tag = (t, items) => { let p = []; items.forEach(it => { p = p.concat(it) }
 
 {
 	const cases = [
-		[0x00, ['m³、m³/h', '℃', 'MPa', 'bit7 预留:0（默认）']],
-		[0x11, ['US gal、US GPM', '℉', 'MPa']],
-		[0x02, ['Imp gal、Imp GPM（预留）']],
-		[0x03, ['ft³、US GPM（预留）']],
-		[0x04, ['L、m³/h（预留）']],
-		[0x20, ['kPa（预留）']],
-		[0x40, ['bar（预留）']],
-		[0x80, ['bit7 预留:1（预留，非默认）']],
-		[0xFF, ['15（预留）', '℉', 'psi（预留）', 'bit7 预留:1（预留，非默认）']],
+		[0x00, 'm³、m³/h', '℃', 'MPa'],
+		[0x11, 'US gal、US GPM', '℉', 'MPa'],
+		[0x02, 'Imp gal、Imp GPM', '℃', 'MPa'],
+		[0x12, 'Imp gal、Imp GPM', '℉', 'MPa'],
+		[0x72, 'Imp gal、Imp GPM', '℉', '3（预留）'],
+		[0x03, '3（预留）', '℃', 'MPa'],
+		[0x04, '4（预留）', '℃', 'MPa'],
+		[0x20, 'm³、m³/h', '℃', '1（预留）'],
+		[0x40, 'm³、m³/h', '℃', '2（预留）'],
+		[0x80, 'm³、m³/h', '℃', 'MPa'],
+		[0xFF, '15（预留）', '℉', '3（预留）'],
 	]
-	for (const [value, fields] of cases) {
+	for (const [value, flow, temperature, pressure] of cases) {
 		const parsed = window.skParseFrame(sekUp(0x83, tag(3, [[45, value], [40, 1]])))
 		assert.ok(parsed.ok)
 		assert.deepEqual(J(parsed.tlv[0].items.map(item => item.id)), [45, 40])
 		const item = parsed.tlv[0].items[0]
 		assert.deepEqual(J(item.raw), [value])
 		const label = '0x' + value.toString(16).toUpperCase().padStart(2, '0')
+		const decoded = `${label} · bit3–0 流量/体积:${flow} bit4 温度:${temperature} bit6–5 压力:${pressure}`
+		assert.equal(item.decoded, decoded)
 		const view = PV.render(window.skLogView(parsed))
 		const detail = window.skFormatFrame(parsed)
 		const map = window.skByteMap(parsed)
 		assert.equal(map[29].grp, map[30].grp)
 		assert.notEqual(map[30].grp, map[31].grp)
-		for (const text of [item.decoded, view, detail, map[30].tip]) {
-			for (const field of [label, ...fields]) assert.ok(text.includes(field), text)
-		}
+		for (const text of [view, detail, map[30].tip]) assert.ok(text.includes(decoded), text)
 	}
 	const ack = window.skParseFrame(sekUp(0x81, tag(3, [[45, 3]])))
 	assert.equal(ack.tlv[0].items[0].resultCode, 3)

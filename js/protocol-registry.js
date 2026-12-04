@@ -311,6 +311,24 @@
 				confirm: devText(w.confirm, 300),
 			}
 			if (suggestions) out.write.suggestions = suggestions
+			if (hasOwn(w, 'fields')) {
+				if (!Array.isArray(w.fields) || !w.fields.length || w.fields.length > 8) {
+					errors.push('写入子字段必须为 1–8 项：' + key)
+					return null
+				}
+				const fields = []
+				for (const item of w.fields) {
+					const keys = isPlainObject(item) && isPlainObject(item.options) ? Object.keys(item.options) : []
+					if (!keys.length || keys.length > DEVICE_MAX_OPTIONS || keys.some(function (value) { return !devKey(value) })) {
+						errors.push('写入子字段选项无效：' + key)
+						return null
+					}
+					const partOptions = Object.create(null)
+					keys.forEach(function (value) { partOptions[devKey(value)] = devText(item.options[value], 64) })
+					fields.push({ label: devText(item.label, 32), options: partOptions })
+				}
+				out.write.fields = fields
+			}
 			if ((out.write.min != null && out.write.max != null && out.write.min > out.write.max) || out.write.step === 0 || (out.write.maxLen != null && !Number.isInteger(out.write.maxLen))) {
 				errors.push('写入约束无效：' + key)
 				return null

@@ -42,7 +42,7 @@
 		'1:5': { copy: true }, '1:10': { copy: true }, '1:12': { copy: true },
 		'3:7': { note: '驻网后由模组回填，写入值可能被模组覆盖' },
 		'3:18': { note: '设置口径会按口径重置过流 / 反流阈值' },
-		'3:45': { group: 'lcd-unit', note: '仅改变 LCD 显示；不支持的值或无 LCD 设备返回结果码 3（无效参数）' },
+		'3:45': { group: 'lcd-unit', note: '仅改变 LCD 显示；未显示的维度静默保留，不支持的已显示维度值或无 LCD 设备返回结果码 3（无效参数）' },
 		'37:0': { copy: true, note: 'M95 等新固件为只读 8 位大写 Hex（MCU UID 哈希），表号经 0xFF 扫描响应广播' },
 	}
 
@@ -162,7 +162,11 @@
 			return { maxLen: len ? len * 3 + 16 : 256, pattern: '[0-9a-fA-F :\\-]+', hint: param.placeholder || (param.label + (len ? '（' + len + 'B HEX）' : '')), confirm: DANGER[k] }
 		}
 		if (param.type === 'largeFlow') return { maxLen: 32, pattern: '[0-9]+(?:\\.[0-9]+)?', hint: '底度 (m³)，先读取当量', confirm: DANGER[k] }
-		return { maxLen: 96, hint: param.fields.map(function (part) { return part.label }).join('，'), confirm: DANGER[k] }
+		const rule = { maxLen: 96, hint: param.fields.map(function (part) { return part.label }).join('，'), confirm: DANGER[k] }
+		if (param.fields.length && param.fields.every(function (part) { return part.type === 'enum' && part.options })) {
+			rule.fields = param.fields.map(function (part) { return { label: part.label, options: part.options } })
+		}
+		return rule
 	}
 
 	function makeField(tag, id) {
@@ -462,6 +466,15 @@
 
 	function format(k, raw, get) {
 		const param = FIELD_SETTING[k]
+		if (k === '3:45') {
+			const c = codec()
+			let byte
+			if (Array.isArray(raw) && raw.length === 3 && raw.every(function (value, index) { return Number.isInteger(value) && value >= 0 && value <= [15, 1, 3][index] })) {
+				byte = (raw[0] & 0x0f) | ((raw[1] & 1) << 4) | ((raw[2] & 3) << 5)
+			} else if (typeof raw === 'string' && /^(?:0x)?[0-9a-f]{1,2}$/i.test(raw)) byte = parseInt(raw, 16)
+			if (c && c.renderValue && Number.isInteger(byte) && byte >= 0 && byte <= 0xff) return c.renderValue(schemaDef(3, 45), [byte])
+			if (typeof raw === 'string') return raw
+		}
 		if (param && param.type === 'cellularLock' && typeof raw === 'string') {
 			if (param.field === 'operator') return raw || '自动选网'
 			if (param.field === 'bands') return raw ? raw.split(/\s*,\s*/).filter(Boolean).map(function (b) { return 'B' + b }).join(', ') : '全频段自动搜网'
@@ -469,12 +482,6 @@
 		}
 		if (param && param.type === 'largeFlow' && typeof raw === 'string') return raw + ' m³'
 		if (param && param.type === 'hexbytes' && typeof raw === 'string') {
-			if (k === '3:45') {
-				const c = codec()
-				const byte = parseInt(raw, 16)
-				if (c && c.renderValue && Number.isInteger(byte) && byte >= 0 && byte <= 0xff) return c.renderValue(schemaDef(3, 45), [byte])
-				return raw
-			}
 			if (k === '3:20') {
 				const d = raw.replace(/\s+/g, '')
 				if (/^\d{14}$/.test(d)) {

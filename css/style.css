@@ -15799,6 +15799,29 @@ html[data-layout='modern'] .dp-row-edit-line > select {
 	min-width: 0;
 	font-size: 0.78rem;
 }
+html[data-layout='modern'] .dp-row-multi {
+	display: flex;
+	flex: 1 1 0;
+	flex-wrap: wrap;
+	gap: 5px 8px;
+	min-width: 0;
+}
+html[data-layout='modern'] .dp-row-multi-item {
+	display: flex;
+	flex: 1 1 7rem;
+	flex-direction: column;
+	gap: 3px;
+	min-width: 0;
+}
+html[data-layout='modern'] .dp-row-multi-item > select {
+	min-width: 0;
+	font-size: 0.78rem;
+}
+html[data-layout='modern'] .dp-row-multi-lbl {
+	font-size: 0.72rem;
+	color: var(--text-secondary);
+	overflow-wrap: anywhere;
+}
 html[data-layout='modern'] .dp-row-edit-line > button {
 	flex: 0 0 auto;
 	padding-left: 8px;

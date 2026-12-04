@@ -22,6 +22,27 @@ const ParseView = pvSandbox.window.ParseView
 assert.ok(ParseView && typeof ParseView.render === 'function' && typeof ParseView.esc === 'function')
 
 {
+	const normalize = (fields, errors = []) => ProtocolRegistryMod.normalizeDevice({
+		fields: [{ key: 'unit', write: { fields } }], extract: () => ({}),
+		buildWrite: () => Uint8Array.of(0), matchWriteReply: () => 'ok',
+	}, { errors })
+	const item = { label: '字'.repeat(40), options: { ' 0 ': '值'.repeat(70), 1: '<b>选项</b>' }, extra: true }
+	const fields = normalize([item]).fieldMap.unit.write.fields
+	assert.deepEqual(Object.keys(fields[0]), ['label', 'options'])
+	assert.equal(fields[0].label.length, 32)
+	assert.equal(Object.getPrototypeOf(fields[0].options), null)
+	assert.equal(fields[0].options['0'].length, 64)
+	assert.equal(fields[0].options['1'], '<b>选项</b>')
+	assert.equal(normalize(Array(8).fill(item)).fieldMap.unit.write.fields.length, 8)
+	const oversized = Object.fromEntries(Array.from({ length: 257 }, (_, index) => [index, '值']))
+	for (const invalid of [null, {}, [], Array(9).fill(item), [null], [{ options: [] }], [{ options: {} }], [{ options: { 'a,b': '无效' } }], [{ options: oversized }]]) {
+		const errors = []
+		assert.equal(normalize(invalid, errors), null)
+		assert.match(errors.join(' '), /写入子字段/)
+	}
+}
+
+{
 	const reg = ProtocolRegistryMod.createRegistry({ window: {} })
 	const device = { fields: [{ key: 'version' }], groups: [{ id: 'info' }], extract: () => ({}) }
 	const firmware = { method: 'pcp', versionKey: ' version ', extra: 'discard' }

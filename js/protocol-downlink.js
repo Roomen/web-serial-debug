@@ -752,6 +752,8 @@
 		}
 		if (p.type === 'multi') {
 			const bytes = multiParamToBytes(p.fields || [])
+			const hasBits = Array.isArray(p.fields) && p.fields.some(function (f) { return f && f.bits != null })
+			setParamUnit(hasBits && bytes && bytes.length ? '= 0x' + bytesToHexSpaced(bytes) : '', false)
 			return bytes && bytes.length ? bytes : null
 		}
 		return encodeFieldValue(_currentParamType || p.type, paramVal ? paramVal.value : '', p)

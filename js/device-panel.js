@@ -831,20 +831,39 @@
 		let editor = null
 		if (f.write) {
 			const opts = f.write.options
-			const suggestions = !opts && !f.secret && f.write.suggestions
+			const multi = !opts && !f.secret && Array.isArray(f.write.fields) && f.write.fields.length ? f.write.fields : null
+			const suggestions = !multi && !opts && !f.secret && f.write.suggestions
 			const listId = suggestions ? 'dp-suggest-' + k : null
-			const canEmpty = M.allowsEmpty(c.dev, f)
+			const canEmpty = !multi && M.allowsEmpty(c.dev, f)
 			const attrs = { id: 'dp-set-' + k, disabled: disabled || !ready, 'aria-label': f.name + '设置值', title: f.write.hint }
-			const input = opts
+			const input = multi ? null : opts
 				? h('select', Object.assign(attrs, { class: 'form-select form-select-sm' }), h('option', { value: '', text: '请选择', disabled: true }), Object.keys(opts).map(function (value) { return h('option', { value: value, text: opts[value] }) }))
 				: h('input', Object.assign(attrs, { class: 'form-control form-control-sm', type: f.secret ? 'password' : 'text', autocomplete: 'off', list: listId, maxlength: f.write.maxLen, placeholder: ready ? (f.write.hint || '输入设置值') : '先读取' }))
-			input.value = hasDraft ? c.L.drafts[k] : ''
+			if (input) input.value = hasDraft ? c.L.drafts[k] : ''
+			const currentParts = multi && r && !stale && Array.isArray(r.raw) && r.raw.length === multi.length ? r.raw.map(String) : null
+			const draftParts = multi && hasDraft ? c.L.drafts[k].split(/[,，]/).map(function (part) { return part.trim() }) : null
+			const selects = []
+			const multiEditor = multi && h('div', { class: 'dp-row-multi' }, multi.map(function (part, index) {
+				const values = Object.keys(part.options)
+				const current = currentParts && currentParts[index]
+				const selected = draftParts && draftParts.length === multi.length ? draftParts[index] : (currentParts ? current : values[0])
+				const choices = values.map(function (value) { return h('option', { value: value, text: part.options[value] }) })
+				if (currentParts && !Object.prototype.hasOwnProperty.call(part.options, current)) choices.push(h('option', { value: current, text: current + '（当前值）' }))
+				const label = part.label || '分量 ' + (index + 1)
+				const select = h('select', Object.assign({}, attrs, { id: attrs.id + '-' + index, 'aria-label': f.name + ' · ' + label, class: 'form-select form-select-sm' }), choices)
+				select.value = selected
+				selects.push(select)
+				return h('div', { class: 'dp-row-multi-item' }, h('span', { class: 'dp-row-multi-lbl', text: label }), select)
+			}))
+			function settingText() {
+				return input ? input.value : selects.map(function (select) { return select.value }).join(',')
+			}
 			const commit = button('写入', function () { runWrite(c, [k]) }, disabled || !ready || !hasDraft)
 			const preview = !f.secret && h('span', { class: 'dp-ph dp-write-preview' })
 			function parseSetting(show) {
 				let raw
-				try { if (show) raw = M.inputValue(c.dev, f, input.value) } catch (error) {}
-				if (preview) preview.textContent = raw === undefined ? '' : '预览：' + M.formatValue(c.dev, k, raw, M.getter(c.L, c.gen))
+				try { if (show) raw = M.inputValue(c.dev, f, settingText()) } catch (error) {}
+				if (preview) preview.textContent = raw === undefined ? (show && multi ? '请选择有效选项' : '') : '预览：' + M.formatValue(c.dev, k, raw, M.getter(c.L, c.gen))
 				return raw
 			}
 			const clearBtn = canEmpty ? button('置空', function () {
@@ -871,7 +890,8 @@
 				clearBtn.disabled = disabled || !ready || (!draftedEmpty && alreadyEmpty)
 			}
 			function applyDraft(explicitEmpty) {
-				if (!explicitEmpty && input.value === '' && !canEmpty) {
+				const text = settingText()
+				if (!explicitEmpty && text === '' && !canEmpty) {
 					delete c.L.drafts[k]
 					if (preview) preview.textContent = ''
 					commit.disabled = true
@@ -881,28 +901,35 @@
 					return
 				}
 				const raw = parseSetting(true)
-				const changed = raw === undefined || !r || stale || !M.sameValue(r.raw, raw)
-				if (changed) c.L.drafts[k] = input.value
+				const changed = raw === undefined && currentParts ? text !== currentParts.join(',') : !r || stale || !M.sameValue(r.raw, raw)
+				if (changed) c.L.drafts[k] = text
 				else {
 					delete c.L.drafts[k]
 					if (preview) preview.textContent = ''
 				}
-				commit.disabled = disabled || !ready || !changed
+				commit.disabled = disabled || !ready || !changed || (!!multi && raw === undefined)
 				syncClearBtn()
 				syncRowDirty()
 				syncDraftToolbar(c)
 			}
-			parseSetting(hasDraft)
+			if (parseSetting(hasDraft) === undefined && multi) commit.disabled = true
 			syncClearBtn()
-			input.addEventListener('input', function () { applyDraft(false) })
-			input.addEventListener('keydown', function (ev) {
+			function onEditorKey(ev) {
 				if (ev && ev.key === 'Enter' && !commit.disabled) {
 					if (ev.preventDefault) ev.preventDefault()
 					runWrite(c, [k])
 				}
+			}
+			if (input) {
+				input.addEventListener('input', function () { applyDraft(false) })
+				input.addEventListener('keydown', onEditorKey)
+			}
+			selects.forEach(function (select) {
+				select.addEventListener('change', function () { applyDraft(false) })
+				select.addEventListener('keydown', onEditorKey)
 			})
 			editor = h('div', { class: 'dp-row-edit' },
-				h('div', { class: 'dp-row-edit-line' }, input, clearBtn, commit),
+				h('div', { class: 'dp-row-edit-line' }, multiEditor || input, clearBtn, commit),
 				suggestions && h('datalist', { id: listId }, Object.keys(suggestions).sort().map(function (value) { return h('option', { value: value, label: suggestions[value] }) })),
 				preview)
 		}
