@@ -91,6 +91,10 @@ window.SK_DOWN_PRESETS = [
 	{
 		group: '参数设置-计量参数 (0x01)',
 		items: [
+			{ name: '设置 LCD 显示单位', func: '0x01', desc: 'Tag3-ID45 仅影响 LCD 显示，不改变上报或内部参数单位。不支持的值或无 LCD 设备返回结果码 3（无效参数）。',
+				param: { label: '单位 HEX', type: 'hexbytes', length: 1, exactLength: true, default: '00', placeholder: '任意 1 字节 HEX（00–FF）',
+					suggestions: { '00': '公制', '01': '美制流量 + ℃', '10': '公制流量 + ℉', '11': '全美制' } },
+				tlv: [{ tag: 3, items: [{ id: 45 }] }] },
 			{ name: '设置计量底度', func: '0x01', desc: 'Tag3-ID17 计量底度(L)',
 				param: { label: '底度(L)', type: 'uint32le', default: '0' },
 				tlv: [{ tag: 3, items: [{ id: 17 }] }] },
@@ -666,6 +670,8 @@ window.SK_DOWN_PRESETS = [
 				tlv: [{ tag: 10, items: [{ id: 2 }] }] },
 			{ name: '查询终端参数', func: '0x03', desc: 'Tag3 终端参数',
 				tlv: [{ tag: 10, items: [{ id: 3 }] }] },
+			{ name: '查询 LCD 显示单位', func: '0x03', desc: 'Tag10-ID0 指定查询 Tag3-ID45',
+				tlv: [{ tag: 10, items: [{ id: 0, value: [3, 45].concat(Array(30).fill(0xff)) }] }] },
 			{ name: '查询告警数据', func: '0x03', desc: 'Tag4 告警数据',
 				tlv: [{ tag: 10, items: [{ id: 4 }] }] },
 			{ name: '查询无磁传感器参数', func: '0x03', desc: 'Tag34 无磁传感器',
@@ -852,7 +858,7 @@ window.SK_PRESET_CODEC = (function () {
 			const raw = typeof value === 'string' ? value.trim() : ''
 			if (!raw || /[^0-9a-fA-F\s:-]/.test(raw)) throw new Error('请输入合法的十六进制字节')
 			const hex = raw.replace(/[\s:-]/g, '')
-			if (!hex.length || hex.length % 2 !== 0 || (length != null && hex.length / 2 > length)) throw new Error('请输入长度合规的偶数位十六进制字节')
+			if (!hex.length || hex.length % 2 !== 0 || (length != null && (param.exactLength ? hex.length / 2 !== length : hex.length / 2 > length))) throw new Error('请输入长度合规的偶数位十六进制字节')
 			return codec.encodeFieldValue(param.type, hex, param)
 		}
 		return codec.encodeFieldValue(param.type, settingNumber(param, value), param)

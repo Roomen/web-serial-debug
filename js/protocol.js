@@ -494,7 +494,7 @@
 				const mask = (1n << BigInt(hi - lo + 1)) - 1n
 				val = Number((v >> BigInt(lo)) & mask)
 			} else val = (v & (1n << BigInt(f.bits))) ? 1 : 0
-			const txt = f.map && f.map[val] != null ? f.map[val] : val
+			const txt = f.map && f.map[val] != null ? f.map[val] : val + (f.unknown || '')
 			parts.push(f.name + ':' + txt)
 		}
 		return parts.join(' ')
@@ -794,7 +794,7 @@
 					if (code === 0xff) return '未设置'
 					return (dec.map[code] != null) ? (code + ':' + dec.map[code]) : ('0x' + code.toString(16).toUpperCase())
 				}
-				case 'bits': return renderBitsHint(dec.fields, raw)
+				case 'bits': return (dec.showHex ? '0x' + hexbytes(raw).toUpperCase() + ' · ' : '') + renderBitsHint(dec.fields, raw)
 				case 'alarmTime': return renderAlarmTime(raw)
 				case 'alarmObjTime': return renderAlarmObjTime(raw)
 				case 'alarmTimeVal': { const nu = numUnit(desc); return renderAlarmTimeVal(raw, nu.scale, nu.unit) }
@@ -1267,6 +1267,11 @@
 		return '结果码' + code
 	}
 
+	function itemResultText(tag, id, code, showCode) {
+		if (tag === 3 && id === 45 && code === 3) return '无效参数（结果码 3）'
+		return resultCodeName(code) + (showCode ? '(' + code + ')' : '')
+	}
+
 	// 0x81 参数设置应答 / 0x91 指令操作应答: 每个 ID 的 Value 为 1B 处理结果码(Tag11)
 	function isResultValueFunc(fc) {
 		if (fc == null) return false
@@ -1559,7 +1564,7 @@
 					id,
 					name,
 					raw: [code],
-					decoded: resultCodeName(code),
+					decoded: itemResultText(tag, id, code),
 					resultCode: code,
 					off: idOff,
 					span: 2
@@ -2051,7 +2056,7 @@
 
 	// 仅 TLV 段(不含帧头帧尾)的解析入口，供交叉测试与外部工具直接调用
 	// 字段描述（SK_TAGS 的 desc）→ 系数 / 单位 / 数值 / 枚举表，与解析页同一套规则。设备面板声明（js/sek-device.js）据此派生字段显示，不另抄一份
-	W.skDescCodec = { numUnit: numUnit, readNum: readNum, parseEnumMap: parseEnumMap }
+	W.skDescCodec = { numUnit: numUnit, readNum: readNum, parseEnumMap: parseEnumMap, renderValue: renderValue }
 
 	W.skParseTlv = function (bytes, opt) {
 		return parseTlv(bytes, opt)
@@ -2817,7 +2822,7 @@
 						break
 					}
 					const code = payload[j++] & 0xff
-					const tip = prefix + '数据域-' + tagName + ' ' + name + ' = ' + resultCodeName(code) + '(' + code + ')'
+					const tip = prefix + '数据域-' + tagName + ' ' + name + ' = ' + itemResultText(tag, id, code, true)
 					set(pBase + idOff, 2, tip, itemGrp)
 					continue
 				}

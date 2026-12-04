@@ -289,6 +289,14 @@
 					if (devKey(name)) options[name] = devText(w.options[name], 64)
 				})
 			}
+			const suggestions = isPlainObject(w.suggestions) ? Object.create(null) : null
+			if (suggestions) {
+				const keys = Object.keys(w.suggestions)
+				if (keys.length > DEVICE_MAX_OPTIONS) { errors.push('写入建议过多：' + key); return null }
+				keys.forEach(function (value) {
+					if (devKey(value)) suggestions[value] = devText(w.suggestions[value], 64)
+				})
+			}
 			const pattern = devText(w.pattern, 200)
 			try { if (pattern) new RegExp('^(?:' + pattern + ')$') } catch (e) { errors.push('写入校验表达式无效：' + key); return null }
 			out.write = {
@@ -302,6 +310,7 @@
 				options: options,
 				confirm: devText(w.confirm, 300),
 			}
+			if (suggestions) out.write.suggestions = suggestions
 			if ((out.write.min != null && out.write.max != null && out.write.min > out.write.max) || out.write.step === 0 || (out.write.maxLen != null && !Number.isInteger(out.write.maxLen))) {
 				errors.push('写入约束无效：' + key)
 				return null

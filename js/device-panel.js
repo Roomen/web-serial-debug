@@ -336,10 +336,11 @@
 		if (!c.dev || !c.L || c.L.busy || !c.open || !c.dev.queryable) return
 		const cat = currentCategory(c)
 		if (!cat) return
+		const autoGroups = c.dev.readSets && Array.isArray(c.dev.readSets.all) ? c.dev.readSets.all : null
 		const gids = []
 		cat.keys.forEach(function (k) {
 			const f = c.dev.fieldMap[k]
-			if (!f || !f.group || gids.indexOf(f.group) >= 0) return
+			if (!f || !f.group || (autoGroups && autoGroups.indexOf(f.group) < 0) || gids.indexOf(f.group) >= 0) return
 			const gv = M.groupView(c.L, f.group, c.gen)
 			if (gv.state === 'unread') gids.push(f.group)
 		})
@@ -830,11 +831,13 @@
 		let editor = null
 		if (f.write) {
 			const opts = f.write.options
+			const suggestions = !opts && !f.secret && f.write.suggestions
+			const listId = suggestions ? 'dp-suggest-' + k : null
 			const canEmpty = M.allowsEmpty(c.dev, f)
 			const attrs = { id: 'dp-set-' + k, disabled: disabled || !ready, 'aria-label': f.name + '设置值', title: f.write.hint }
 			const input = opts
 				? h('select', Object.assign(attrs, { class: 'form-select form-select-sm' }), h('option', { value: '', text: '请选择', disabled: true }), Object.keys(opts).map(function (value) { return h('option', { value: value, text: opts[value] }) }))
-				: h('input', Object.assign(attrs, { class: 'form-control form-control-sm', type: f.secret ? 'password' : 'text', autocomplete: 'off', maxlength: f.write.maxLen, placeholder: ready ? (f.write.hint || '输入设置值') : '先读取' }))
+				: h('input', Object.assign(attrs, { class: 'form-control form-control-sm', type: f.secret ? 'password' : 'text', autocomplete: 'off', list: listId, maxlength: f.write.maxLen, placeholder: ready ? (f.write.hint || '输入设置值') : '先读取' }))
 			input.value = hasDraft ? c.L.drafts[k] : ''
 			const commit = button('写入', function () { runWrite(c, [k]) }, disabled || !ready || !hasDraft)
 			const preview = !f.secret && h('span', { class: 'dp-ph dp-write-preview' })
@@ -900,6 +903,7 @@
 			})
 			editor = h('div', { class: 'dp-row-edit' },
 				h('div', { class: 'dp-row-edit-line' }, input, clearBtn, commit),
+				suggestions && h('datalist', { id: listId }, Object.keys(suggestions).sort().map(function (value) { return h('option', { value: value, label: suggestions[value] }) })),
 				preview)
 		}
 		const rowActions = result && result.state === 'mismatch' && hasDraft ? [
@@ -1023,7 +1027,8 @@
 			add(wrap, [info, h('div', { class: 'dp-empty', text: q.trim() ? '没有匹配「' + q.trim() + '」的参数' : '协议没有声明参数' })])
 			return
 		}
-		const busyUnread = gids.find(function (gid) { const gv = M.groupView(c.L, gid, c.gen); return gv.state === 'busy' && !gv.at })
+		const anyRead = gids.some(function (gid) { return !!M.groupView(c.L, gid, c.gen).at })
+		const busyUnread = !anyRead && gids.find(function (gid) { const gv = M.groupView(c.L, gid, c.gen); return gv.state === 'busy' && !gv.at })
 		if (busyUnread && !q.trim()) {
 			add(wrap, [info, h('div', { class: 'dp-empty' }, h('span', { class: 'dp-spin' }), '正在读取' + M.groupTitle(c.dev, busyUnread) + '，读完后显示设备当前值')])
 			return

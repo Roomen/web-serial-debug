@@ -441,7 +441,7 @@ test('sek: 组与查询 ID 从 SK_TAGS 派生，合成帧取值与格式化', ()
 	assert.deepEqual(q.auth, { tag: 38, query: 22 })
 	assert.deepEqual(q.cellular, { tag: 40, query: 40 })
 	assert.deepEqual(q.leak, { tag: 64, query: 19 })
-	assert.equal(dev.groups.length, 16, '5 个状态组 + 11 个可查询参数组')
+	assert.equal(dev.groups.length, 17, '5 个状态组 + 11 个可查询参数组 + LCD 指定查询')
 	assert.equal(dev.categories.length, 12, '按协议 Tag 划分为 12 个参数分类')
 	assert.deepEqual(dev.categories.map((c) => c.id), ['tag3', 'tag30', 'tag32', 'tag33', 'tag34', 'tag35', 'tag36', 'tag37', 'tag38', 'tag39', 'tag40', 'tag64'], '参数分类直接按协议 Tag 升序排列')
 	const tag40Cat = dev.categories.find((c) => c.id === 'tag40')
@@ -459,8 +459,8 @@ test('sek: 组与查询 ID 从 SK_TAGS 派生，合成帧取值与格式化', ()
 		assert.deepEqual(ids, sorted, '分类 ' + cat.id + ' 内字段按 ID 升序排列')
 	})
 	const allCatKeys = dev.categories.flatMap((c) => c.keys)
-	assert.equal(allCatKeys.length, 148, '覆盖全部 144 个 0x01 参数预设 + Tag40 的 4 个只读项')
-	assert.equal(new Set(allCatKeys).size, 148, '各分类之间无重复字段')
+	assert.equal(allCatKeys.length, 149, '覆盖全部 145 个 0x01 参数预设 + Tag40 的 4 个只读项')
+	assert.equal(new Set(allCatKeys).size, 149, '各分类之间无重复字段')
 	assert.equal(dev.status.find((w) => w.key === '2:12').optional, true, '阀门卡片标为 optional')
 	assert.equal(dev.status.find((w) => w.key === '2:9').optional, false, '核心卡片默认非 optional')
 	assert.equal(dev.fieldMap['1:0'].name, W.SK_TAGS['1'].find((d) => d.id === 0).name, '名称来自 SK_TAGS')
@@ -1269,6 +1269,110 @@ test('write panel: 确认合并、处理中不自动回读、组归属不明、�
 	assert.equal(lane.writes.cfg.state, 'skipped')
 	assert.equal(lane.writes.volt.detail, '前一项（只能写的参数）取消写入后中止，未发送')
 	assert.equal(fake.state.pinned, null)
+	pump.stop()
+})
+
+test('sek: LCD 参数支持整组读取、按项查询及写入任意一个字节', () => {
+	const win = loadSek()
+	const dev = Reg.normalizeDevice(win.SekDevice, { id: 'sek' })
+	const key = '3:45'
+	const field = dev.fieldMap[key]
+	assert.ok(dev.categories.find(group => group.id === 'tag3').keys.includes(key))
+	assert.equal(field.write.options, null)
+	assert.deepEqual(Object.keys(field.write.suggestions).sort(), ['00', '01', '10', '11'])
+	const whole = dev.groups.find(group => group.id === 'param')
+	const specific = dev.groups.find(group => group.id === field.group)
+	assert.ok(dev.readSets.all.includes(whole.id))
+	assert.ok(!dev.readSets.all.includes(specific.id))
+	const query = (group) => win.skParseFrame(dev.buildRequest(group)).tlv[0].items[0]
+	assert.equal(query(whole).id, 3)
+	assert.equal(query(specific).id, 0)
+	assert.deepEqual(Array.from(query(specific).raw), [3, 45].concat(Array(30).fill(0xff)))
+	const parseUp = (func, items) => win.skParseFrame(sekUp(win, func, [[3, items]]))
+	assert.equal(dev.matchReply(specific, parseUp(0x83, [[40, [0]]])), false)
+	assert.equal(dev.matchReply(specific, parseUp(0x83, [[45, []]])), false)
+	const wholeReply = parseUp(0x83, [[40, [0]], [45, [0x11]]])
+	assert.equal(dev.matchReply(whole, wholeReply), true)
+	assert.equal(dev.extract(wholeReply)[key], '11')
+	assert.match(M.formatValue(dev, key, '11'), /0x11.*US GPM.*℉.*MPa/)
+	assert.match(M.formatValue(dev, key, '80'), /0x80.*bit7 预留:1/)
+	for (const invalid of ['GG', '100', '-1']) assert.equal(dev.format(key, invalid), invalid)
+	const descCodec = win.skDescCodec
+	try {
+		win.skDescCodec = null
+		assert.equal(dev.format(key, '11'), '11')
+	} finally {
+		win.skDescCodec = descCodec
+	}
+	for (let value = 0; value <= 0xff; value++) {
+		const typed = value.toString(16).padStart(2, '0')
+		const expected = M.inputValue(dev, field, typed)
+		const parsed = win.skParseFrame(dev.buildWrite(field, expected, { get: () => undefined }))
+		assert.equal(parsed.fields['功能码'].value, 0x01)
+		assert.equal(parsed.tlv[0].items[0].id, 45)
+		assert.deepEqual(Array.from(parsed.tlv[0].items[0].raw), [value])
+		const readback = parseUp(0x83, [[45, [value]]])
+		assert.equal(dev.matchReply(specific, readback), true)
+		assert.equal(dev.extract(readback)[key], expected)
+	}
+	for (const invalid of ['', '1', '100', 'FF FF', 'GG']) {
+		assert.equal(dev.parseInput(field, invalid), undefined)
+		assert.throws(() => M.inputValue(dev, field, invalid))
+	}
+	const rejected = parseUp(0x81, [[45, [3]]])
+	assert.equal(dev.matchWriteReply(field, rejected), 'rejected')
+	assert.equal(dev.extract(rejected), null)
+})
+
+test('sek panel: Tag3 仅自动读取整组，手动读取 LCD 时保留已读参数表', async () => {
+	const win = loadSek()
+	const dev = Reg.normalizeDevice(win.SekDevice, { id: 'sek' })
+	const fake = fakeEnv()
+	fake.entries.sek = { findFrame: win.skFindFrame, parseFrame: win.skParseFrame, device: dev }
+	fake.state.proto.S = 'sek'
+	const fakeElement = name => ({ name, children: [], events: {}, attrs: {}, textContent: '',
+		append(child) { this.children.push(child) },
+		addEventListener(type, listener) { this.events[type] = listener },
+		setAttribute(key, value) { this.attrs[key] = value },
+	})
+	const sandbox = {
+		window: { DeviceModel: M, ProtocolRequest: Req.create(fake.env), ProtocolRegistry: fake.env.registry, serialApi: fake.env.serialApi, serialLanes: fake.env.serialLanes },
+		document: { readyState: 'loading', addEventListener() {}, createElement: fakeElement, getElementById: () => null },
+		setTimeout: fake.env.setTimeout,
+	}
+	const source = fs.readFileSync(path.join(ROOT, 'js/device-panel.js'), 'utf8')
+	vm.runInNewContext(source.replace('window.DevicePanel = {', 'window.DevicePanel = { _testAutoRead: autoReadCategory, _testRows: renderParamRows, _testCtx: ctx, _testPump: makePump,'), sandbox)
+	const panel = sandbox.window.DevicePanel
+	const pump = panel._pumps.S = panel._testPump('S')
+	const context = panel._testCtx()
+	context.L.ui.cat = 'tag3'
+	const renderRows = () => {
+		const wrap = fakeElement('div')
+		panel._testRows(context, wrap)
+		return wrap.children
+	}
+	const queryIds = () => fake.state.writes.map(write => win.skParseFrame(write.bytes).tlv[0].items[0].id)
+	panel._testAutoRead()
+	await flush()
+	assert.deepEqual(queryIds(), [3])
+	assert.ok(renderRows().some(node => node.className === 'dp-empty'))
+	fake.advance(1)
+	fake.rx('S', sekUp(win, 0x83, [[3, [[40, [0]]]]]))
+	await flush()
+	assert.deepEqual(queryIds(), [3], '旧设备整组未返回 ID45 也不自动追查')
+	assert.equal(M.groupView(context.L, 'param', context.gen).state, 'ok')
+	assert.equal(M.groupView(context.L, 'lcd-unit', context.gen).state, 'unread')
+	const lcd = renderRows()[0].children.find(node => node.className === 'dp-grp' && node.children[0].textContent === 'LCD 显示单位')
+	lcd.children.find(node => node.name === 'button').events.click()
+	await flush()
+	assert.deepEqual(queryIds(), [3, 0])
+	assert.equal(M.groupView(context.L, 'lcd-unit', context.gen).state, 'busy')
+	const grid = renderRows().find(node => node.className === 'dp-pgrid')
+	assert.ok(grid, '单项读取不能替换已显示的参数表')
+	assert.equal(grid.children.length, dev.categories.find(category => category.id === 'tag3').keys.length)
+	fake.rx('S', sekUp(win, 0x83, [[3, [[45, [0x11]]]]]))
+	await flush()
+	assert.equal(M.reading(context.L, '3:45').raw, '11')
 	pump.stop()
 })
 

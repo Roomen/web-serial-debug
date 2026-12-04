@@ -394,6 +394,7 @@
 	const presetDescEl = $('serial-protocol-down-desc')
 	const paramGroup = $('serial-protocol-down-param-group')
 	const paramVal = $('serial-protocol-down-param-val')
+	const paramSuggestions = $('serial-protocol-down-param-suggestions')
 	const paramSelEnum = $('serial-protocol-down-param-sel')
 	const paramLabel = $('serial-protocol-down-param-label')
 	const paramUnit = $('serial-protocol-down-param-unit')
@@ -699,6 +700,11 @@
 		if (p.type === 'hexbytes' || p.type === 'hex') {
 			const s = paramVal ? paramVal.value.trim() : ''
 			const fl = p.fillLen != null ? Number(p.fillLen) : (p.length != null ? Number(p.length) : null)
+			if (p.exactLength) {
+				const valid = /^[a-f0-9]+$/i.test(s) && s.length === fl * 2
+				setParamUnit(valid ? '(' + fl + 'B)' : '请输入 ' + fl + ' 字节 HEX', !valid)
+				return valid ? hexToBytes(s) : null
+			}
 			if (!s) {
 				if (fl === 7 && preset.name && preset.name.indexOf('时间') !== -1) {
 					const d = new Date()
@@ -1131,6 +1137,19 @@
 				paramVal.removeAttribute('min')
 				paramVal.removeAttribute('max')
 				paramVal.removeAttribute('maxlength')
+				paramVal.removeAttribute('list')
+				if (paramSuggestions) {
+					paramSuggestions.textContent = ''
+					if (preset.param.suggestions) {
+						Object.keys(preset.param.suggestions).sort().forEach(function (value) {
+							const option = doc.createElement('option')
+							option.value = value
+							option.label = preset.param.suggestions[value]
+							paramSuggestions.appendChild(option)
+						})
+						paramVal.setAttribute('list', paramSuggestions.id)
+					}
+				}
 				if (preset.param.type === 'enum') {
 					paramVal.style.display = 'none'
 					paramVal.type = 'text'
