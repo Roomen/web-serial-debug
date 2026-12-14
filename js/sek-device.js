@@ -482,6 +482,17 @@
 		}
 		if (param && param.type === 'largeFlow' && typeof raw === 'string') return raw + ' m³'
 		if (param && param.type === 'hexbytes' && typeof raw === 'string') {
+			const parts = k.split(':')
+			const def = parts.length === 2 ? schemaDef(+parts[0], +parts[1]) : null
+			if (def && def.dec && def.dec.t === 'float32Array') {
+				const c = codec()
+				const hex = raw.replace(/\s+/g, '')
+				if (c && c.renderValue && hex.length > 0 && hex.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(hex)) {
+					const bytes = new Uint8Array(hex.length / 2)
+					for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+					return c.renderValue(def, bytes)
+				}
+			}
 			if (k === '3:20') {
 				const d = raw.replace(/\s+/g, '')
 				if (/^\d{14}$/.test(d)) {

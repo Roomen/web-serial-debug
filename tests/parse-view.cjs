@@ -182,6 +182,52 @@ const tag = (t, items) => { let p = []; items.forEach(it => { p = p.concat(it) }
 	assert.match(window.skByteMap(ack)[30].tip, /无效参数（结果码 3）/)
 }
 
+// ---- Tag30 ID19/ID20 管道正/反流校准系数（7 个 IEEE-754 小端 float） ----
+{
+	const floatsToBytes = (arr) => {
+		const out = new Uint8Array(arr.length * 4)
+		const dv = new DataView(out.buffer)
+		arr.forEach((v, i) => dv.setFloat32(i * 4, v, true))
+		return Array.from(out)
+	}
+	const posVals = [0.021, 0.011, 0.012, 0.022, 0.023, 0.024, 0.025]
+	const negVals = [0.024, 0.025, 0.023, 0.011, 0.005, -0.002, -0.009]
+	const frame = sekUp(0x83, tag(30, [[19, ...floatsToBytes(posVals)], [20, ...floatsToBytes(negVals)]]))
+	const parsed = window.skParseFrame(frame)
+	assert.equal(parsed.ok, true)
+	assert.deepEqual(J(parsed.tlv[0].items.map(it => it.id)), [19, 20])
+	const [it19, it20] = parsed.tlv[0].items
+	assert.equal(it19.decoded, '[0.021, 0.011, 0.012, 0.022, 0.023, 0.024, 0.025]')
+	assert.equal(it20.decoded, '[0.024, 0.025, 0.023, 0.011, 0.005, -0.002, -0.009]')
+	const viewHtml = PV.render(window.skLogView(parsed))
+	const detailHtml = window.skFormatFrame(parsed)
+	for (const html of [viewHtml, detailHtml]) {
+		assert.ok(html.includes(it19.decoded), html)
+		assert.ok(html.includes(it20.decoded), html)
+	}
+	const map = window.skByteMap(parsed)
+	const id19Off = 29
+	const id20Off = 29 + 29
+	assert.equal(map[id19Off].grp, map[id19Off + 28].grp)
+	assert.notEqual(map[id19Off + 28].grp, map[id20Off].grp)
+	assert.equal(map[id20Off].grp, map[id20Off + 28].grp)
+	assert.ok(map[id19Off + 1].tip.includes(it19.decoded))
+	assert.ok(map[id20Off + 1].tip.includes(it20.decoded))
+
+	// 全 0 表示读取失败
+	const zeroFrame = sekUp(0x83, tag(30, [[19, ...Array(28).fill(0)], [20, ...Array(28).fill(0)]]))
+	const zeroParsed = window.skParseFrame(zeroFrame)
+	assert.equal(zeroParsed.ok, true)
+	assert.equal(zeroParsed.tlv[0].items[0].decoded, '读取失败(全0)')
+	assert.equal(zeroParsed.tlv[0].items[1].decoded, '读取失败(全0)')
+
+	// 截断（不足 28 字节）标为 partial 且附带不完整提示
+	const shortFrame = sekUp(0x83, tag(30, [[19, 0x01, 0x02, 0x03, 0x04]]))
+	const shortParsed = window.skParseFrame(shortFrame)
+	assert.equal(shortParsed.tlv[0].items[0].partial, true)
+	assert.match(shortParsed.tlv[0].items[0].decoded, /不完整/)
+}
+
 // ---- 工装 gz ----
 {
 	const gz = window.gzBuildDownFrame({ cmd: 0x05 }).frame

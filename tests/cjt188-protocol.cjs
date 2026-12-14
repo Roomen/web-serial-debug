@@ -232,4 +232,151 @@ const J = x => JSON.parse(JSON.stringify(x))
 	const html = window.ParseView.render(evil)
 	assert.ok(!html.includes('<img') && !html.includes('<script>') && html.includes('&lt;script&gt;'))
 }
+
+// 超声 68 10 校准系数指令: 0x2B/0xAB (正向), 0x2C/0xAC (反向), 数据前缀固定 03 00 00
+{
+	const floatsToBytes = (arr) => {
+		const out = new Uint8Array(arr.length * 4)
+		const dv = new DataView(out.buffer)
+		arr.forEach((v, i) => dv.setFloat32(i * 4, v, true))
+		return Array.from(out)
+	}
+	const hexSpaced = (b) => Array.from(b, x => x.toString(16).toUpperCase().padStart(2, '0')).join(' ')
+
+	// 1. 构造请求帧（即使传非 0 seq，0x2B/0x2C 第3字节固定为 00）
+	for (const build of [window.cjt188BuildDownFrame, window.skUltrasonicBuildDownFrame]) {
+		const fwdReq = build({ cmd: 0x2b, addr: 'AA AA AA AA AA AA AA', seq: 9, preamble: true })
+		const revReq = build({ cmd: 0x2c, addr: 'AA AA AA AA AA AA AA', seq: 9, preamble: true })
+		assert.equal(hexSpaced(fwdReq), 'FE FE FE 68 10 AA AA AA AA AA AA AA 2B 03 03 00 00 4F 16')
+		assert.equal(hexSpaced(revReq), 'FE FE FE 68 10 AA AA AA AA AA AA AA 2C 03 03 00 00 50 16')
+		const fp = parse(fwdReq)
+		const rp = parse(revReq)
+		assert.equal(fp.ok, true)
+		assert.equal(rp.ok, true)
+		assert.equal(fp.dir, 'down')
+		assert.equal(rp.dir, 'down')
+		assert.match(fp.decoded, /正向校准系数请求/)
+		assert.match(rp.decoded, /反向校准系数请求/)
+	}
+
+	// 2. 解析 0xAB / 0xAC 应答帧（含正负 7 个小端 float）
+	const posVals = [0.021, 0.011, 0.012, 0.022, 0.023, 0.024, 0.025]
+	const negVals = [0.024, 0.025, 0.023, 0.011, 0.005, -0.002, -0.009]
+	const posAck = [0xfe, 0xfe, 0xfe, ...seal([...hex('68 10 01 02 03 04 05 06 07 AB 1F 03 00 00'), ...floatsToBytes(posVals)])]
+	const negAck = [0xfe, 0xfe, 0xfe, ...seal([...hex('68 10 01 02 03 04 05 06 07 AC 1F 03 00 00'), ...floatsToBytes(negVals)])]
+	const posRes = parse(posAck)
+	const negRes = parse(negAck)
+	assert.equal(posRes.ok, true)
+	assert.equal(negRes.ok, true)
+	assert.equal(posRes.dir, 'up')
+	assert.equal(negRes.dir, 'up')
+	assert.equal(posRes.decoded, '正向校准系数 = [0.021, 0.011, 0.012, 0.022, 0.023, 0.024, 0.025] (小流量→大流量)')
+	assert.equal(negRes.decoded, '反向校准系数 = [0.024, 0.025, 0.023, 0.011, 0.005, -0.002, -0.009] (小流量→大流量)')
+	assert.equal(find(posAck).found, true)
+	assert.equal(find(negAck).found, true)
+	const posView = J(window.cjt188LogView(posRes))
+	assert.equal(posView.title, '读正向校准系数')
+	assert.deepEqual(posView.sections[0].pairs[0], ['正向校准系数', '[0.021, 0.011, 0.012, 0.022, 0.023, 0.024, 0.025]', '小流量→大流量'])
+	const negView = window.ParseView.render(window.cjt188LogView(negRes))
+	assert.ok(negView.includes('[0.024, 0.025, 0.023, 0.011, 0.005, -0.002, -0.009]'))
+
+	// ByteMap 逐段标注 7 个浮点系数
+	const posMap = byteMap(posRes)
+	assert.equal(posMap.length, posAck.length)
+	assert.ok(posMap[3 + 14].includes('正向校准系数[1] = 0.021'))
+	assert.ok(posMap[3 + 14 + 24].includes('正向校准系数[7] = 0.025'))
+
+	// 3. 全 0 应答表示读取失败
+	const zeroAck = seal([...hex('68 10 01 02 03 04 05 06 07 AB 1F 03 00 00'), ...Array(28).fill(0)])
+	const zeroRes = parse(zeroAck)
+	assert.equal(zeroRes.ok, true)
+	assert.equal(zeroRes.decoded, '正向校准系数 = 读取失败 (全0)')
+
+	// 4. 前缀错误（00 03 00 或 03 00 01）与长度不足/过长报错
+	const badIdent = parse(seal([...hex('68 10 01 02 03 04 05 06 07 AB 1F 00 03 00'), ...floatsToBytes(posVals)]))
+	assert.equal(badIdent.ok, false)
+	assert.match(badIdent.errors.join(), /数据标识与功能码不匹配/)
+	const badSeq = parse(seal([...hex('68 10 01 02 03 04 05 06 07 AB 1F 03 00 01'), ...floatsToBytes(posVals)]))
+	assert.equal(badSeq.ok, false)
+	assert.match(badSeq.errors.join(), /0x00/)
+	const shortAck = parse(seal(hex('68 10 01 02 03 04 05 06 07 AB 07 03 00 00 01 02 03 04')))
+	assert.equal(shortAck.ok, false)
+	assert.match(shortAck.errors.join(), /长度不足/)
+	const longAck = parse(seal([...hex('68 10 01 02 03 04 05 06 07 AB 20 03 00 00'), ...floatsToBytes(posVals), 0x99]))
+	assert.equal(longAck.ok, false)
+	assert.match(longAck.errors.join(), /长度异常/)
+	const longMap = byteMap(longAck)
+	assert.equal(longMap[14 + 28], '多余数据')
+
+	// 5. Fake-DOM: sk-ultrasonic 面板下可选 0x2B/0x2C 且不递增 seq，切回 cjt188 隐藏并回退 0x01
+	class UiEl {
+		constructor(value = '') {
+			this.value = value
+			this.dataset = {}
+			this.style = {}
+			this.options = []
+			this.listeners = {}
+			this.checked = true
+			this.disabled = false
+			this.hidden = false
+			this.textContent = ''
+		}
+		set innerHTML(v) { if (v === '') this.options = [] }
+		addEventListener(t, cb) { this.listeners[t] = cb }
+		appendChild(o) { this.options.push(o) }
+		querySelector(sel) {
+			if (sel === 'option[value="0x01"]') return this.options.find(o => o.value === '0x01') || null
+			return null
+		}
+		querySelectorAll(sel) {
+			if (sel === 'option[data-ultra-only]') return this.options.filter(o => o.dataset.ultraOnly === '1')
+			return []
+		}
+		click() { if (this.listeners.click) this.listeners.click() }
+	}
+	const els = new Map()
+	const ids = [
+		'cjt188-down-cmd', 'cjt188-down-addr', 'cjt188-down-addr-reset', 'cjt188-down-seq',
+		'cjt188-down-preamble', 'cjt188-down-param-group', 'cjt188-down-param-label',
+		'cjt188-down-param-val', 'cjt188-down-param-sel', 'cjt188-down-err', 'cjt188-down-build',
+		'cjt188-down-send', 'cjt188-down-preview', 'serial-protocol-select', 'cjt188-down-title',
+		'cjt188-down-card',
+	]
+	for (const id of ids) els.set(id, new UiEl(id === 'cjt188-down-cmd' ? '0x01' : id === 'serial-protocol-select' ? 'sk-ultrasonic' : ''))
+	const cmdSel = els.get('cjt188-down-cmd')
+	for (const [val, ultra] of [['0x01', false], ['0x2B', true], ['0x2C', true]]) {
+		const o = new UiEl(val)
+		if (ultra) o.dataset.ultraOnly = '1'
+		cmdSel.appendChild(o)
+	}
+	const regs = {}
+	const store = new Map([['cjt188DownSeq', '7']])
+	const uiCtx = vm.createContext({
+		window: { _activeProtocol: 'sk-ultrasonic', registerProtocol(id, def) { regs[id] = def } },
+		document: { getElementById(id) { return els.get(id) || null }, createElement() { return new UiEl() } },
+		localStorage: { getItem(k) { return store.has(k) ? store.get(k) : null }, setItem(k, v) { store.set(k, String(v)) } },
+		Uint8Array,
+		DataView,
+	})
+	vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/cjt188-protocol.js'), 'utf8'), uiCtx)
+	regs['sk-ultrasonic'].mountPanel()
+	assert.equal(cmdSel.querySelectorAll('option[data-ultra-only]').every(o => !o.hidden && !o.disabled), true)
+	cmdSel.value = '0x2B'
+	cmdSel.listeners.change()
+	assert.equal(els.get('cjt188-down-seq').disabled, true)
+	els.get('cjt188-down-build').click()
+	assert.equal(els.get('cjt188-down-preview').value, 'FE FE FE 68 10 AA AA AA AA AA AA AA 2B 03 03 00 00 4F 16')
+	assert.equal(els.get('cjt188-down-seq').value, '7', '0x2B 不得递增 seq')
+	assert.equal(store.get('cjt188DownSeq'), '7')
+	cmdSel.value = '0x2C'
+	cmdSel.listeners.change()
+	els.get('cjt188-down-build').click()
+	assert.equal(els.get('cjt188-down-preview').value, 'FE FE FE 68 10 AA AA AA AA AA AA AA 2C 03 03 00 00 50 16')
+	assert.equal(els.get('cjt188-down-seq').value, '7', '0x2C 不得递增 seq')
+	els.get('serial-protocol-select').value = 'cjt188'
+	regs['cjt188'].mountPanel()
+	assert.equal(cmdSel.value, '0x01', '切回普通 188 时退回 0x01')
+	assert.equal(els.get('cjt188-down-seq').disabled, false)
+	assert.equal(cmdSel.querySelectorAll('option[data-ultra-only]').every(o => o.hidden && o.disabled), true)
+}
 console.log('CJ/T 188 regression checks passed')
