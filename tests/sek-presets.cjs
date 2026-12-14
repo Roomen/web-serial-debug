@@ -438,4 +438,23 @@ assert.equal(truncatedDiag.tlv[0].items[0].id, 7)
 assert.equal(truncatedDiag.tlv[0].items[0].partial, true)
 assert.equal(truncatedDiag.tlv[0].items[0].decoded, '01020304 (不完整)')
 
+// 9. Tag30 查询预设（无参 Tag10-ID30 0A 01 00 1E）可按“东剑”/“校准系数”命中并组帧
+const hitDongjian = codec.filterPresets(presets, '0x03', '东剑')
+assert.ok(hitDongjian.flatMap(g => g.filtered).some(it => it.name === '查询超声波表参数'))
+const hitCalib = codec.filterPresets(presets, '0x03', '校准系数')
+const ultraQueryPreset = hitCalib.flatMap(g => g.filtered).find(it => it.name === '查询超声波表参数')
+assert.ok(ultraQueryPreset)
+const ultraQueryFrame = sandbox.window.skBuildDownFrame({
+	funcCode: ultraQueryPreset.func,
+	version: 2,
+	time: new Date('2026-01-01T00:00:00Z'),
+	frameSeq: 1,
+	tlv: ultraQueryPreset.tlv,
+})
+const ultraQueryParsed = sandbox.window.skParseFrame(ultraQueryFrame, {})
+assert.equal(ultraQueryParsed.ok, true)
+assert.equal(ultraQueryParsed.tlv[0].tag, 10)
+assert.equal(ultraQueryParsed.tlv[0].items[0].id, 30)
+assert.deepStrictEqual(Array.from(ultraQueryFrame.subarray(18, 22)), [0x0A, 0x01, 0x00, 0x1E])
+
 console.log('sek-presets.cjs: all assertions passed')

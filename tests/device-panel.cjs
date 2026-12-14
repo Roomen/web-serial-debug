@@ -2052,6 +2052,41 @@ test('rail subnav & firmwareAvailable: 按协议动态显隐左栏二级子导�
 	assert.equal(subnav.hidden, false, '切回串口视图时恢复展开')
 })
 
+test('sek: Tag30 ID19/ID20 东剑正/反流系数读取格式化与写回往返', () => {
+	const W = loadSek()
+	const dev = Reg.normalizeDevice(W.SekDevice, { id: 'sek' })
+	const floatsToBytes = (arr) => {
+		const out = new Uint8Array(arr.length * 4)
+		const dv = new DataView(out.buffer)
+		arr.forEach((v, i) => dv.setFloat32(i * 4, v, true))
+		return Array.from(out)
+	}
+	const posBytes = floatsToBytes([0.021, 0.011, 0.012, 0.022, 0.023, 0.024, 0.025])
+	const negBytes = floatsToBytes([0.024, 0.025, 0.023, 0.011, 0.005, -0.002, -0.009])
+	const f = sekUp(W, 0x83, [[30, [[19, posBytes], [20, negBytes]]]])
+	const parsed = W.skParseFrame(f, {})
+	assert.equal(parsed.ok, true)
+	const vals = dev.extract(parsed, f)
+	const toHex = (bytes) => bytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ')
+	assert.equal(vals['30:19'], toHex(posBytes))
+	assert.equal(vals['30:20'], toHex(negBytes))
+	assert.equal(M.formatValue(dev, '30:19', vals['30:19'], () => undefined), '[0.021, 0.011, 0.012, 0.022, 0.023, 0.024, 0.025]')
+	assert.equal(M.formatValue(dev, '30:20', vals['30:20'], () => undefined), '[0.024, 0.025, 0.023, 0.011, 0.005, -0.002, -0.009]')
+
+	const zeroHex = Array(28).fill('00').join(' ')
+	assert.equal(M.formatValue(dev, '30:19', zeroHex, () => undefined), '读取失败(全0)')
+
+	const field19 = dev.fieldMap['30:19']
+	const normalized = dev.parseInput(field19, toHex(posBytes))
+	assert.equal(normalized, toHex(posBytes))
+	const writeFrame = dev.buildWrite(field19, normalized, { get: () => undefined })
+	const parsedWrite = W.skParseFrame(writeFrame, {})
+	assert.equal(parsedWrite.ok, true)
+	assert.equal(parsedWrite.tlv[0].tag, 30)
+	assert.equal(parsedWrite.tlv[0].items[0].id, 19)
+	assert.deepEqual(Array.from(parsedWrite.tlv[0].items[0].raw), posBytes)
+})
+
 let current = null
 let finished = false
 process.on('exit', (code) => {

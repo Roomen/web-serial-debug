@@ -679,7 +679,7 @@ window.SK_DOWN_PRESETS = [
 				tlv: [{ tag: 10, items: [{ id: 4 }] }] },
 			{ name: '查询无磁传感器参数', func: '0x03', desc: 'Tag34 无磁传感器',
 				tlv: [{ tag: 10, items: [{ id: 13 }] }] },
-			{ name: '查询超声波表参数', func: '0x03', desc: 'Tag30 超声波表',
+			{ name: '查询超声波表参数', func: '0x03', desc: 'Tag30 超声波表（含东剑正/反流校准系数）',
 				tlv: [{ tag: 10, items: [{ id: 30 }] }] },
 			{ name: '查询超声波表状态参数', func: '0x03', desc: 'Tag31 超声波状态',
 				tlv: [{ tag: 10, items: [{ id: 31 }] }] },

@@ -87,6 +87,8 @@
 		0x04: { name: '阀控' },
 		0x15: { name: '写表号' },
 		0x16: { name: '写底度' },
+		0x2b: { name: '读正向校准系数' },
+		0x2c: { name: '读反向校准系数' },
 	}
 	// 数据标识: 请求/应答共用同一对, 部分设备固件接受两种字节序
 	const IDENT = {
@@ -95,15 +97,21 @@
 		0x04: [0xa0, 0x17],
 		0x15: [0xa0, 0x18],
 		0x16: [0xa0, 0x16],
+		0x2b: [0x03, 0x00],
+		0x2c: [0x03, 0x00],
 	}
 	// CJ/T 188-2004 表8: 写标准时间与阀控共用 CTR_3=04H, 靠数据标识 A015 区分
 	const IDENT_TIME = [0xa0, 0x15]
+	function isCalibReadCmd(cmd) {
+		return cmd === 0x2b || cmd === 0x2c
+	}
 	function isTimeIdent(id0, id1) {
 		return (id0 === IDENT_TIME[0] && id1 === IDENT_TIME[1]) || (id0 === IDENT_TIME[1] && id1 === IDENT_TIME[0])
 	}
 	function identMatches(cmd, id0, id1) {
 		if (cmd === 0x01 && id0 === 0x1e && id1 === 0x90) return true
 		if (cmd === 0x04 && isTimeIdent(id0, id1)) return true
+		if (isCalibReadCmd(cmd)) return id0 === 0x03 && id1 === 0x00
 		const p = IDENT[cmd]
 		if (!p) return false
 		return (id0 === p[0] && id1 === p[1]) || (id0 === p[1] && id1 === p[0])
@@ -177,6 +185,8 @@
 		switch (cmd) {
 			case 0x01: // 读数据: 无请求参数
 			case 0x03: // 读表号: 无请求参数
+			case 0x2b: // 读正向校准系数: 数据域固定 03 00 00, 无附加参数
+			case 0x2c: // 读反向校准系数: 数据域固定 03 00 00, 无附加参数
 				return new Uint8Array(0)
 			case 0x04: { // 阀控: 1字节操作码; 写标准时间: 7字节实时时间
 				if (opt.time) return timeToBcdLe(opt.time)
@@ -203,7 +213,7 @@
 		const cmd = (typeof opt.cmd === 'string') ? parseInt(opt.cmd, 16) : opt.cmd
 		if (!CMD_TABLE[cmd]) throw new Error('不支持的功能码 ' + opt.cmd)
 		const addr = meterNoToAddr(opt.addr, '表号')
-		const seq = (opt.seq != null ? opt.seq : 0) & 0xff
+		const seq = isCalibReadCmd(cmd) ? 0 : ((opt.seq != null ? opt.seq : 0) & 0xff)
 		const commuStatus = opt.commuStatus ? 1 : 0
 		const content = buildContent(cmd, seq, opt)
 		const ident = cmd === 0x01 && opt.extendedRead ? [0x1e, 0x90] : (cmd === 0x04 && opt.time) ? IDENT_TIME : IDENT[cmd]
@@ -253,6 +263,31 @@
 		const cs = checksum(bytes.subarray(p), 21)
 		bytes[p + 21] = cs
 		return true
+	}
+
+	function fmtFloat32(v) {
+		if (!Number.isFinite(v)) return String(v)
+		if (v === 0) return '0'
+		const r = Math.round(v * 1e6) / 1e6
+		return r !== 0 ? String(r) : String(Number(v.toPrecision(6)))
+	}
+	function decodeCalibFloats(content, label, errors) {
+		if (content.length < 28) {
+			errors.push(label + '应答内容长度不足(需28字节，实际' + content.length + '字节)')
+			return ''
+		}
+		if (content.length > 28) {
+			errors.push(label + '应答内容长度异常(需28字节，实际' + content.length + '字节)')
+		}
+		let allZero = true
+		for (let i = 0; i < 28; i++) {
+			if (content[i] !== 0) { allZero = false; break }
+		}
+		if (allZero) return label + ' = 读取失败 (全0)'
+		const view = new DataView(content.buffer, content.byteOffset, 28)
+		const vals = []
+		for (let i = 0; i < 7; i++) vals.push(fmtFloat32(view.getFloat32(i * 4, true)))
+		return label + ' = [' + vals.join(', ') + '] (小流量→大流量)'
 	}
 
 	// 901E: TLV; 累计量为小端 uint32 m³ + uint16 L + 单位码。
@@ -426,6 +461,18 @@
 						result.decoded = '(写底度应答, 无数据内容)'
 					}
 					break
+				case 0x2b:
+				case 0x2c: {
+					const label = cmd === 0x2b ? '正向校准系数' : '反向校准系数'
+					if (seq !== 0) errors.push('数据域前缀第3字节非 0x00 (实际 ' + hexByte(seq) + ')')
+					if (!dataFrom) {
+						if (content.length > 0) errors.push('读' + label + '请求应无附加数据')
+						result.decoded = '(读' + label + '请求 ' + hexByte(cmd).slice(2) + ' 03, 无参数)'
+					} else {
+						result.decoded = decodeCalibFloats(content, label, errors)
+					}
+					break
+				}
 			}
 		}
 
@@ -516,7 +563,20 @@
 		set(11, 2, '数据标识 = ' + hexByte(raw[11]) + ' ' + hexByte(raw[12]))
 		set(13, 1, '序号 = ' + raw[13])
 		const contentLen = Math.max(0, dataLen - 3)
-		if (contentLen > 0) set(14, contentLen, '数据内容')
+		const cmd = raw[9] & 0x3f
+		const dataFrom = (raw[9] >> 7) & 1
+		if (contentLen > 0) {
+			if (isCalibReadCmd(cmd) && dataFrom && contentLen >= 28 && 14 + 28 <= n) {
+				const label = cmd === 0x2b ? '正向校准系数' : '反向校准系数'
+				const view = new DataView(raw.buffer, raw.byteOffset + 14, 28)
+				for (let i = 0; i < 7; i++) {
+					set(14 + i * 4, 4, label + '[' + (i + 1) + '] = ' + fmtFloat32(view.getFloat32(i * 4, true)))
+				}
+				if (contentLen > 28) set(14 + 28, contentLen - 28, '多余数据')
+			} else {
+				set(14, contentLen, '数据内容')
+			}
+		}
 		const total = 13 + dataLen
 		if (total - 2 < n) set(total - 2, 1, '校验和')
 		if (total - 1 < n) set(total - 1, 1, '帧尾 = 16')
@@ -531,6 +591,17 @@
 		const cmdSel = document.getElementById('cjt188-down-cmd')
 		const readOption = cmdSel ? cmdSel.querySelector('option[value="0x01"]') : null
 		if (readOption) readOption.textContent = isUltra ? '0x01 拓展读流量 (901E)' : '0x01 读数据'
+		if (cmdSel && typeof cmdSel.querySelectorAll === 'function') {
+			const ultraOpts = cmdSel.querySelectorAll('option[data-ultra-only]')
+			for (let i = 0; i < ultraOpts.length; i++) {
+				ultraOpts[i].hidden = !isUltra
+				ultraOpts[i].disabled = !isUltra
+			}
+		}
+		if (cmdSel && !isUltra && /^0x2[bc]$/i.test(cmdSel.value || '')) {
+			cmdSel.value = '0x01'
+		}
+		if (cmdSel && typeof cmdSel._cjt188Sync === 'function') cmdSel._cjt188Sync()
 		const preview = document.getElementById('cjt188-down-preview')
 		if (preview) preview.value = ''
 		const card = document.getElementById('cjt188-down-card')
@@ -562,7 +633,7 @@
 			name: '188协议（超声）',
 			builtin: true,
 			source: 'builtin',
-			description: 'CJ/T 188 超声拓展协议（901E 流量读取）',
+			description: 'CJ/T 188 超声拓展协议（901E 流量读取 / 东剑校准系数）',
 			parseFrame: W.cjt188ParseFrame,
 			formatFrame: W.cjt188FormatFrame,
 			logView: W.cjt188LogView,
@@ -622,6 +693,7 @@
 
 		function onCmdChange() {
 			const cmd = parseInt(cmdSel.value, 16)
+			if (seqEl) seqEl.disabled = isCalibReadCmd(cmd)
 			paramVal.style.display = 'none'
 			paramSel.style.display = 'none'
 			paramGroup.style.display = ''
@@ -660,6 +732,7 @@
 					paramGroup.style.display = 'none'
 			}
 		}
+		cmdSel._cjt188Sync = onCmdChange
 		cmdSel.addEventListener('change', onCmdChange)
 		onCmdChange()
 
@@ -682,9 +755,11 @@
 				const frame = ultrasonic ? W.skUltrasonicBuildDownFrame(opt) : W.cjt188BuildDownFrame(opt)
 				const addrNorm = addrEl.value.replace(/\s+/g, '')
 				localStorage.setItem('cjt188DownAddr', /^[Aa]{14}$/.test(addrNorm) ? BROADCAST_ADDR : addrNorm)
-				const nextSeq = ((opt.seq + 1) & 0xff)
-				seqEl.value = String(nextSeq)
-				localStorage.setItem('cjt188DownSeq', String(nextSeq))
+				if (!isCalibReadCmd(cmd)) {
+					const nextSeq = ((opt.seq + 1) & 0xff)
+					seqEl.value = String(nextSeq)
+					localStorage.setItem('cjt188DownSeq', String(nextSeq))
+				}
 				return frame
 			} catch (e) {
 				showErr(e.message)
