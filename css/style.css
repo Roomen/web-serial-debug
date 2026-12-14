@@ -13249,8 +13249,12 @@ html[data-layout='modern'] #serial-log-panes:has(.serial-log-mode:not([hidden]) 
 }
 
 .app-dlg {
+	display: flex;
+	flex-direction: column;
 	width: 100%;
 	max-width: 420px;
+	max-height: calc(100vh - 32px);
+	max-height: calc(100dvh - 32px);
 	padding: 18px 20px 16px;
 	background: var(--bg-modal);
 	color: var(--text-primary);
@@ -13259,13 +13263,22 @@ html[data-layout='modern'] #serial-log-panes:has(.serial-log-mode:not([hidden]) 
 	box-shadow: var(--shadow-xl);
 }
 
+.app-dlg.app-dlg-wide:not(.app-dlg-panel) {
+	max-width: min(560px, 100%);
+}
+
 .app-dlg-title {
+	flex: 0 0 auto;
 	margin-bottom: 8px;
 	font-size: 15px;
 	font-weight: 600;
 }
 
 .app-dlg-msg {
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
 	font-size: 13px;
 	line-height: 1.55;
 	white-space: pre-wrap;
@@ -13273,6 +13286,7 @@ html[data-layout='modern'] #serial-log-panes:has(.serial-log-mode:not([hidden]) 
 }
 
 .app-dlg-panel {
+	display: block;
 	width: min(560px, calc(100vw - 48px));
 	max-height: min(78vh, 720px);
 	overflow: auto;
@@ -13287,10 +13301,12 @@ html[data-layout='modern'] #serial-log-panes:has(.serial-log-mode:not([hidden]) 
 }
 
 .app-dlg-input {
+	flex: 0 0 auto;
 	margin-top: 12px;
 }
 
 .app-dlg-actions {
+	flex: 0 0 auto;
 	display: flex;
 	justify-content: flex-end;
 	gap: 8px;

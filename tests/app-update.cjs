@@ -264,3 +264,38 @@ test('Bluetooth busy blocks both download and prepare without releasing; idle co
   await s.controller.prepare({operationId:2}); assert.equal(releases,1);assert.equal(serial,1);assert.equal(s.acknowledgments[1][1],true)
  }
 })
+
+test('manual check passes wide: true and expected labels to update confirm dialog', async () => {
+	class Element {
+		constructor() { this.children = []; this.attrs = {}; this.events = {}; this.classList = { add() {}, remove() {} } }
+		appendChild(child) { child.parentNode = this; this.children.push(child); return child }
+		insertBefore(child) { return this.appendChild(child) }
+		append(...children) { children.forEach((child) => this.appendChild(child)) }
+		setAttribute(key, value) { this.attrs[key] = value }
+		removeAttribute(key) { delete this.attrs[key] }
+		addEventListener(key, value) { this.events[key] = value }
+	}
+	const menu = new Element(), body = new Element(), version = new Element(), confirms = []
+	const doc = { readyState: 'complete', body, createElement: () => new Element(), querySelector: () => menu, getElementById: () => version }
+	const service = {
+		listen: async () => () => {},
+		check: async () => ({ version: '2.0.0', currentVersion: '1.0.0', body: '长说明'.repeat(100) }),
+		install: async () => {},
+		setPreparing() {},
+	}
+	const window = {
+		document: doc,
+		AppPlatform: { service: () => service },
+		APP_VERSION: '1.0.0',
+		APP_UPDATER_CONFIGURED: true,
+		AppDialog: { confirm: async (text, opts) => { confirms.push({ text, opts }); return false } },
+		addEventListener() {},
+	}
+	vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../js/app-update.js'), 'utf8'), { window })
+	await window.AppUpdate.check(true)
+	assert.equal(confirms.length, 1)
+	assert.equal(confirms[0].opts.title, '应用更新')
+	assert.equal(confirms[0].opts.okText, '下载并安装')
+	assert.equal(confirms[0].opts.cancelText, '稍后')
+	assert.equal(confirms[0].opts.wide, true)
+})

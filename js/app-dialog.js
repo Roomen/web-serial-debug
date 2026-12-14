@@ -5,7 +5,7 @@
 // 它是最上层的模态：层级高于命令面板与登录遮罩(不支持串口的提示在未登录时也得看得见)，打开时先收起命令面板；
 // 按键在 window 捕获阶段先到这里，Enter / Esc 只在焦点属于对话框时生效(焦点在外面就拉回来，不确认也不放给页面)，
 // 带 ⌘/Ctrl/Alt 的组合键不再传给页面快捷键；焦点移出对话框会被拉回。命令面板与原生菜单经 isOpen() 查询，打开期间不动后台控件。
-// 文本一律 textContent。opts: { title, okText, cancelText, danger(确认键红色), maxLength(prompt) }。
+// 文本一律 textContent。opts: { title, okText, cancelText, danger(确认键红色), maxLength(prompt), wide }。
 ;(function (root) {
 	'use strict'
 
@@ -23,7 +23,7 @@
 		const doc = root.document
 		const opener = doc.activeElement
 		const mask = mk('div', 'app-dlg-mask')
-		const box = mk('div', 'app-dlg' + (job.kind === 'panel' ? ' app-dlg-panel' + (job.opts.wide ? ' app-dlg-wide' : '') : ''))
+		const box = mk('div', 'app-dlg' + (job.kind === 'panel' ? ' app-dlg-panel' : '') + (job.opts.wide ? ' app-dlg-wide' : ''))
 		box.setAttribute('role', job.kind === 'alert' ? 'alertdialog' : 'dialog')
 		box.setAttribute('aria-modal', 'true')
 		const titleId = 'app-dlg-title-' + Date.now().toString(36)
