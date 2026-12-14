@@ -357,6 +357,27 @@
 		u.set(b.subarray(0, 4))
 		return new DataView(a).getFloat32(0, true)
 	}
+	function fmtFloat32(v) {
+		if (!Number.isFinite(v)) return String(v)
+		if (v === 0) return '0'
+		const r = Math.round(v * 1e6) / 1e6
+		return r !== 0 ? String(r) : String(Number(v.toPrecision(6)))
+	}
+	function renderFloat32Array(raw, dec) {
+		const buf = Uint8Array.from(raw || [])
+		const count = (dec && dec.count) ? dec.count : Math.floor(buf.length / 4)
+		const need = count * 4
+		if (need <= 0 || buf.length < need) return hexbytes(buf) + ' (不完整)'
+		let allZero = true
+		for (let i = 0; i < need; i++) {
+			if (buf[i] !== 0) { allZero = false; break }
+		}
+		if (allZero) return (dec && dec.zeroLabel) || '读取失败(全0)'
+		const view = new DataView(buf.buffer, buf.byteOffset, need)
+		const vals = []
+		for (let i = 0; i < count; i++) vals.push(fmtFloat32(view.getFloat32(i * 4, true)))
+		return '[' + vals.join(', ') + ']'
+	}
 	function uNle(raw, start, len) {
 		let v = 0n
 		const max = raw.length - start
@@ -781,6 +802,7 @@
 				case 'time7': return bcdTime(raw)
 				case 'pct': return raw[0] + '%'
 				case 'float': { const nu = numUnit(desc); return fmtNum(f32le(raw), nu.unit) }
+				case 'float32Array': return renderFloat32Array(raw, dec)
 				case 'num': {
 					const nu = numUnit(desc)
 					const scale = (dec.scale != null) ? dec.scale : nu.scale
