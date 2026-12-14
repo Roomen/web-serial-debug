@@ -176,7 +176,7 @@
 		const update = controller.pending
 		if (!update || controller.busy || controller.frozen) return
 		const text = '当前版本 v' + (update.currentVersion || root.APP_VERSION) + '\n新版本 v' + update.version + '\n\n' + String(update.body || '此版本未提供更新说明。').slice(0, 16000) + '\n\n安装完成后应用将重启。'
-		if (await root.AppDialog.confirm(text, { title: '应用更新', okText: '下载并安装', cancelText: '稍后' })) {
+		if (await root.AppDialog.confirm(text, { title: '应用更新', okText: '下载并安装', cancelText: '稍后', wide: true })) {
 			try { await controller.install() } catch (e) { /* 状态条提供重试，原生错误不暴露路径或配置 */ }
 		}
 	}

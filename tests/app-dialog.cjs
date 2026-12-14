@@ -262,6 +262,34 @@ test('panel 与普通对话框共用同一个模态队列', async () => {
 	assert.equal(await queued, true)
 })
 
+test('confirm 支持 wide 选项但不附加 app-dlg-panel，且样式限制高度并固定底部按钮', async () => {
+	const d = makeDom()
+	const res = d.api.confirm('长更新说明', { title: '应用更新', wide: true })
+	const dlg = d.mask().children[0]
+	assert.ok(dlg.className.split(/\s+/).includes('app-dlg-wide'))
+	assert.ok(!dlg.className.split(/\s+/).includes('app-dlg-panel'))
+	d.key(d.doc.activeElement, 'Escape')
+	assert.equal(await res, false)
+
+	const css = fs.readFileSync(path.join(__dirname, '../css/style.css'), 'utf8')
+	const block = (selector) => {
+		const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+		const m = css.match(new RegExp(esc + '\\s*\\{([^}]*)\\}'))
+		assert.ok(m, '未找到 CSS 规则: ' + selector)
+		return m[1]
+	}
+	const dlgRule = block('.app-dlg')
+	assert.match(dlgRule, /flex-direction:\s*column/)
+	assert.match(dlgRule, /max-height:\s*calc\(100d?vh\s*-\s*32px\)/)
+	const msgRule = block('.app-dlg-msg')
+	assert.match(msgRule, /overflow-y:\s*auto/)
+	assert.match(msgRule, /min-height:\s*0/)
+	const actionsRule = block('.app-dlg-actions')
+	assert.match(actionsRule, /flex:\s*0\s+0\s+auto/)
+	const panelRule = block('.app-dlg-panel')
+	assert.match(panelRule, /display:\s*block/)
+})
+
 ;(async () => {
 	let failed = 0
 	for (const t of tests) {
