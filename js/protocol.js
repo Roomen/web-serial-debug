@@ -378,6 +378,18 @@
 		for (let i = 0; i < count; i++) vals.push(fmtFloat32(view.getFloat32(i * 4, true)))
 		return '[' + vals.join(', ') + ']'
 	}
+	function signed64le(raw) {
+		let v = 0n
+		for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(raw[i] & 0xff)
+		if (v >= (1n << 63n)) v -= (1n << 64n)
+		return v
+	}
+	function renderInt64le(raw, dec) {
+		if (!raw || raw.length < 8) return hexbytes(raw || [])
+		const v = signed64le(raw)
+		const unit = (dec && dec.unit) || ''
+		return unit ? (v.toString() + ' ' + unit) : v.toString()
+	}
 	function uNle(raw, start, len) {
 		let v = 0n
 		const max = raw.length - start
@@ -803,6 +815,7 @@
 				case 'pct': return raw[0] + '%'
 				case 'float': { const nu = numUnit(desc); return fmtNum(f32le(raw), nu.unit) }
 				case 'float32Array': return renderFloat32Array(raw, dec)
+				case 'int64le': return renderInt64le(raw, dec)
 				case 'num': {
 					const nu = numUnit(desc)
 					const scale = (dec.scale != null) ? dec.scale : nu.scale

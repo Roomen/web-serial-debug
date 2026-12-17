@@ -228,6 +228,66 @@ const tag = (t, items) => { let p = []; items.forEach(it => { p = p.concat(it) }
 	assert.match(shortParsed.tlv[0].items[0].decoded, /不完整/)
 }
 
+// ---- Tag30 ID21/ID22 超声管道号（7B LE BCD）与检定流量值（8B int64 LE mL） ----
+{
+	const i64ToBytes = (v) => {
+		let u = v < 0n ? (1n << 64n) + v : v
+		const out = []
+		for (let i = 0; i < 8; i++) {
+			out.push(Number(u & 0xffn))
+			u >>= 8n
+		}
+		return out
+	}
+	const pipeBytes = [0x12, 0x34, 0x56, 0x78, 0x90, 0x01, 0x26]
+	const frame = sekUp(0x83, tag(30, [[21, ...pipeBytes], [22, ...i64ToBytes(0x12345678n)]]))
+	const parsed = window.skParseFrame(frame)
+	assert.equal(parsed.ok, true)
+	assert.deepEqual(J(parsed.tlv[0].items.map(it => it.id)), [21, 22])
+	const [it21, it22] = parsed.tlv[0].items
+	assert.equal(it21.decoded, '26019078563412')
+	assert.equal(it22.decoded, '305419896 mL')
+	const viewHtml = PV.render(window.skLogView(parsed))
+	const detailHtml = window.skFormatFrame(parsed)
+	for (const html of [viewHtml, detailHtml]) {
+		assert.ok(html.includes('26019078563412'), html)
+		assert.ok(html.includes('305419896 mL'), html)
+	}
+	const map = window.skByteMap(parsed)
+	const id21Off = 29
+	const id22Off = 29 + 8
+	assert.equal(map[id21Off].grp, map[id21Off + 7].grp)
+	assert.notEqual(map[id21Off + 7].grp, map[id22Off].grp)
+	assert.equal(map[id22Off].grp, map[id22Off + 8].grp)
+	assert.ok(map[id21Off + 1].tip.includes('26019078563412'))
+	assert.ok(map[id22Off + 1].tip.includes('305419896 mL'))
+
+	const emptyPipe = sekUp(0x83, tag(30, [[21, ...Array(7).fill(0)]]))
+	assert.equal(window.skParseFrame(emptyPipe).tlv[0].items[0].decoded, '(空)')
+
+	const edgeCases = [
+		[0x80000001n, '2147483649 mL'],
+		[-5000n, '-5000 mL'],
+		[9223372036854775807n, '9223372036854775807 mL'],
+		[-9223372036854775808n, '-9223372036854775808 mL'],
+		[0n, '0 mL'],
+	]
+	for (const [val, expected] of edgeCases) {
+		const f = sekUp(0x83, tag(30, [[22, ...i64ToBytes(val)]]))
+		const p = window.skParseFrame(f)
+		assert.equal(p.ok, true)
+		assert.equal(p.tlv[0].items[0].decoded, expected)
+	}
+
+	const shortPipe = window.skParseFrame(sekUp(0x83, tag(30, [[21, 0x12, 0x34, 0x56]])))
+	assert.equal(shortPipe.tlv[0].items[0].partial, true)
+	assert.equal((shortPipe.tlv[0].items[0].decoded.match(/\(不完整\)/g) || []).length, 1)
+
+	const shortFlow = window.skParseFrame(sekUp(0x83, tag(30, [[22, 0x01, 0x02, 0x03, 0x04]])))
+	assert.equal(shortFlow.tlv[0].items[0].partial, true)
+	assert.equal((shortFlow.tlv[0].items[0].decoded.match(/\(不完整\)/g) || []).length, 1)
+}
+
 // ---- 工装 gz ----
 {
 	const gz = window.gzBuildDownFrame({ cmd: 0x05 }).frame

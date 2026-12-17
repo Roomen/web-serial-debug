@@ -195,7 +195,9 @@ window.SK_TAGS = {
 		{ id: 17, name: '显示方式', type: 'BYTE[1]', desc: '00净=正-反 01净=正+反 02净=正' },
 		{ id: 18, name: '显示范围', type: 'BYTE[1]', desc: '00电子式带正负 01机械式倒流减至全9' },
 		{ id: 19, name: '管道正流系数', type: 'BYTE[4*7]', desc: 'float×7 小到大流量 全0表示读取失败', dec: { t: 'float32Array', count: 7, zeroLabel: '读取失败(全0)' } },
-		{ id: 20, name: '管道反流系数', type: 'BYTE[4*7]', desc: 'float×7 小到大流量 全0表示读取失败', dec: { t: 'float32Array', count: 7, zeroLabel: '读取失败(全0)' } }
+		{ id: 20, name: '管道反流系数', type: 'BYTE[4*7]', desc: 'float×7 小到大流量 全0表示读取失败', dec: { t: 'float32Array', count: 7, zeroLabel: '读取失败(全0)' } },
+		{ id: 21, name: '超声管道号', type: 'BYTE[7]', desc: 'BCD 小端 高位补0' },
+		{ id: 22, name: '检定流量值', type: 'BYTE[8]', desc: 'int64 LE signed 单位mL', dec: { t: 'int64le', unit: 'mL' } }
 	],
 	'31': [
 		{ id: 1, name: '水温阈值范围', type: 'BYTE[2+2]', desc: '2字节上限+2字节下限' },

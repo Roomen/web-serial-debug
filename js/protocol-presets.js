@@ -1,5 +1,5 @@
 // 下行下发常用指令模板 (协议版本固定v2)
-// param.type: uint32le | uint16le | uint8 | enum | ascii | bcd | hexbytes | multi | largeFlow | dailyQuery | errLogQuery | histDate
+// param.type: uint32le | uint16le | uint8 | int64le | enum | ascii | bcd | hexbytes | multi | largeFlow | dailyQuery | errLogQuery | histDate
 // param.options: { key: label } 仅 type=enum 时有效
 window.SK_DOWN_PRESETS = [
 	{
@@ -561,6 +561,12 @@ window.SK_DOWN_PRESETS = [
 			{ name: '设置管道反流系数', func: '0x01', desc: 'Tag30-ID20 float×7 小到大流量 28B',
 				param: { label: '反流系数HEX', type: 'hexbytes', default: '', fillLen: 28, placeholder: '28B HEX' },
 				tlv: [{ tag: 30, items: [{ id: 20 }] }] },
+			{ name: '设置超声管道号', func: '0x01', desc: 'Tag30-ID21 超声管道号 BCD小端 7B',
+				param: { label: '管道号(纯数字)', type: 'bcd', default: '', fillLen: 7 },
+				tlv: [{ tag: 30, items: [{ id: 21 }] }] },
+			{ name: '设置检定流量值', func: '0x01', desc: 'Tag30-ID22 检定流量值 int64 LE 单位mL 8B',
+				param: { label: '检定流量(mL)', type: 'int64le', default: '0', placeholder: 'int64 整数(mL)' },
+				tlv: [{ tag: 30, items: [{ id: 22 }] }] },
 		]
 	},
 	{
@@ -679,7 +685,7 @@ window.SK_DOWN_PRESETS = [
 				tlv: [{ tag: 10, items: [{ id: 4 }] }] },
 			{ name: '查询无磁传感器参数', func: '0x03', desc: 'Tag34 无磁传感器',
 				tlv: [{ tag: 10, items: [{ id: 13 }] }] },
-			{ name: '查询超声波表参数', func: '0x03', desc: 'Tag30 超声波表（含正/反流校准系数）',
+			{ name: '查询超声波表参数', func: '0x03', desc: 'Tag30 超声波表（含正/反流校准系数、管道号、检定流量）',
 				tlv: [{ tag: 10, items: [{ id: 30 }] }] },
 			{ name: '查询超声波表状态参数', func: '0x03', desc: 'Tag31 超声波状态',
 				tlv: [{ tag: 10, items: [{ id: 31 }] }] },
@@ -863,6 +869,13 @@ window.SK_PRESET_CODEC = (function () {
 			const hex = raw.replace(/[\s:-]/g, '')
 			if (!hex.length || hex.length % 2 !== 0 || (length != null && (param.exactLength ? hex.length / 2 !== length : hex.length / 2 > length))) throw new Error('请输入长度合规的偶数位十六进制字节')
 			return codec.encodeFieldValue(param.type, hex, param)
+		}
+		if (/^(u?)int64(?:le|be)$/.test(param.type)) {
+			const s = String(value == null ? '' : value).trim()
+			if (!/^-?\d+$/.test(s)) throw new Error((param.label || '数值') + '格式无效，请输入整数')
+			const bytes = codec.encodeFieldValue(param.type, s, param)
+			if (!bytes) throw new Error((param.label || '数值') + '超出 64 位整数范围')
+			return bytes
 		}
 		return codec.encodeFieldValue(param.type, settingNumber(param, value), param)
 	}

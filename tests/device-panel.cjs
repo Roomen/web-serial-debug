@@ -459,8 +459,8 @@ test('sek: 组与查询 ID 从 SK_TAGS 派生，合成帧取值与格式化', ()
 		assert.deepEqual(ids, sorted, '分类 ' + cat.id + ' 内字段按 ID 升序排列')
 	})
 	const allCatKeys = dev.categories.flatMap((c) => c.keys)
-	assert.equal(allCatKeys.length, 149, '覆盖全部 145 个 0x01 参数预设 + Tag40 的 4 个只读项')
-	assert.equal(new Set(allCatKeys).size, 149, '各分类之间无重复字段')
+	assert.equal(allCatKeys.length, 151, '覆盖全部 147 个 0x01 参数预设 + Tag40 的 4 个只读项')
+	assert.equal(new Set(allCatKeys).size, 151, '各分类之间无重复字段')
 	assert.equal(dev.status.find((w) => w.key === '2:12').optional, true, '阀门卡片标为 optional')
 	assert.equal(dev.status.find((w) => w.key === '2:9').optional, false, '核心卡片默认非 optional')
 	assert.equal(dev.fieldMap['1:0'].name, W.SK_TAGS['1'].find((d) => d.id === 0).name, '名称来自 SK_TAGS')
@@ -2085,6 +2085,81 @@ test('sek: Tag30 ID19/ID20 管道正/反流系数读取格式化与写回往返'
 	assert.equal(parsedWrite.tlv[0].tag, 30)
 	assert.equal(parsedWrite.tlv[0].items[0].id, 19)
 	assert.deepEqual(Array.from(parsedWrite.tlv[0].items[0].raw), posBytes)
+})
+
+test('sek: Tag30 ID21/ID22 超声管道号与检定流量值读取格式化、写回往返与快照兼容', () => {
+	const W = loadSek()
+	const dev = Reg.normalizeDevice(W.SekDevice, { id: 'sek' })
+	const i64ToBytes = (v) => {
+		let u = v < 0n ? (1n << 64n) + v : v
+		const out = []
+		for (let i = 0; i < 8; i++) {
+			out.push(Number(u & 0xffn))
+			u >>= 8n
+		}
+		return out
+	}
+	const field21 = dev.fieldMap['30:21']
+	const field22 = dev.fieldMap['30:22']
+	assert.equal(field21.group, 'ultra')
+	assert.equal(field22.group, 'ultra')
+	assert.equal(field21.copy, true)
+	const tag30Cat = dev.categories.find((c) => c.id === 'tag30')
+	assert.deepEqual(tag30Cat.keys.slice(-2), ['30:21', '30:22'])
+
+	const pipeBytes = [0x12, 0x34, 0x56, 0x78, 0x90, 0x01, 0x26]
+	const flowVal = 9223372036854775807n
+	const flowBytes = i64ToBytes(flowVal)
+	const floatsToBytes = (arr) => {
+		const out = new Uint8Array(arr.length * 4)
+		const dv = new DataView(out.buffer)
+		arr.forEach((v, i) => dv.setFloat32(i * 4, v, true))
+		return Array.from(out)
+	}
+	const f = sekUp(W, 0x83, [[30, [
+		[19, floatsToBytes([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])],
+		[20, floatsToBytes([0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1])],
+		[21, pipeBytes],
+		[22, flowBytes],
+	]]])
+	const parsed = W.skParseFrame(f, {})
+	assert.equal(parsed.ok, true)
+	const vals = dev.extract(parsed, f)
+	assert.equal(vals['30:21'], '26019078563412')
+	assert.equal(vals['30:22'], '9223372036854775807')
+	assert.equal(M.formatValue(dev, '30:21', vals['30:21'], () => undefined), '26019078563412')
+	assert.equal(M.formatValue(dev, '30:22', vals['30:22'], () => undefined), '9223372036854775807 mL')
+	assert.equal(M.formatValue(dev, '30:22', '-5000', () => undefined), '-5000 mL')
+
+	assert.equal(M.inputValue(dev, field21, '26019078563412'), '26019078563412')
+	assert.equal(M.inputValue(dev, field22, '-0'), '0')
+	assert.equal(M.inputValue(dev, field22, '00123'), '123')
+	assert.equal(M.inputValue(dev, field22, '-9223372036854775808'), '-9223372036854775808')
+	assert.throws(() => M.inputValue(dev, field22, '9223372036854775808'))
+	assert.throws(() => M.inputValue(dev, field22, '-9223372036854775809'))
+
+	const w21 = dev.buildWrite(field21, '26019078563412', { get: () => undefined })
+	const p21 = W.skParseFrame(w21, {})
+	assert.equal(p21.tlv[0].tag, 30)
+	assert.equal(p21.tlv[0].items[0].id, 21)
+	assert.deepEqual(Array.from(p21.tlv[0].items[0].raw), pipeBytes)
+
+	const negBytes = i64ToBytes(-5000n)
+	const w22 = dev.buildWrite(field22, '-5000', { get: () => undefined })
+	const p22 = W.skParseFrame(w22, {})
+	assert.equal(p22.tlv[0].tag, 30)
+	assert.equal(p22.tlv[0].items[0].id, 22)
+	assert.deepEqual(Array.from(p22.tlv[0].items[0].raw), negBytes)
+
+	const store = M.createStore()
+	M.ingest(store, { sid: 'S', pid: 'sek', gen: 1, at: 1000, bytes: f, parsed: parsed, device: dev })
+	const L = M.lane(store, 'S', 'sek')
+	const snap = JSON.parse(JSON.stringify(M.exportSnapshot(L, dev, (field, raw) => String(raw))))
+	assert.equal(snap.values['30:21'].raw, '26019078563412')
+	assert.equal(snap.values['30:22'].raw, '9223372036854775807')
+	const cmp = M.compareSnapshot(L, dev, 1, snap)
+	assert.equal(cmp.find((r) => r.field.key === '30:21').state, 'same')
+	assert.equal(cmp.find((r) => r.field.key === '30:22').state, 'same')
 })
 
 let current = null

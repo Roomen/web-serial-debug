@@ -43,6 +43,7 @@
 		'3:7': { note: '驻网后由模组回填，写入值可能被模组覆盖' },
 		'3:18': { note: '设置口径会按口径重置过流 / 反流阈值' },
 		'3:45': { group: 'lcd-unit', note: '仅改变 LCD 显示；未显示的维度静默保留，不支持的已显示维度值或无 LCD 设备返回结果码 3（无效参数）' },
+		'30:21': { copy: true },
 		'37:0': { copy: true, note: 'M95 等新固件为只读 8 位大写 Hex（MCU UID 哈希），表号经 0xFF 扫描响应广播' },
 	}
 
@@ -139,7 +140,7 @@
 			if (!item || !preset.param || preset.func !== '0x01') return
 			const name = key(block.tag, item.id)
 			const param = name === '3:5' ? { type: 'uint16le', label: '16 位告警位域（十进制）' } : preset.param
-			if (!presetCodec.settingRange(param) && !['multi', 'ascii', 'largeFlow', 'bcd', 'hexbytes', 'cellularLock'].includes(param.type)) return
+			if (!presetCodec.settingRange(param) && !['multi', 'ascii', 'largeFlow', 'bcd', 'hexbytes', 'cellularLock', 'int64le'].includes(param.type)) return
 			SETTINGS[name] = { tag: block.tag, id: item.id, param: param }
 			const tagKey = String(block.tag)
 			if (!PRESET_BY_TAG[tagKey]) PRESET_BY_TAG[tagKey] = []
@@ -162,6 +163,7 @@
 			return { maxLen: len ? len * 3 + 16 : 256, pattern: '[0-9a-fA-F :\\-]+', hint: param.placeholder || (param.label + (len ? '（' + len + 'B HEX）' : '')), confirm: DANGER[k] }
 		}
 		if (param.type === 'largeFlow') return { maxLen: 32, pattern: '[0-9]+(?:\\.[0-9]+)?', hint: '底度 (m³)，先读取当量', confirm: DANGER[k] }
+		if (param.type === 'int64le') return { maxLen: 20, pattern: '-?[0-9]+', hint: param.placeholder || (param.label + '（int64）'), confirm: DANGER[k] }
 		const rule = { maxLen: 96, hint: param.fields.map(function (part) { return part.label }).join('，'), confirm: DANGER[k] }
 		if (param.fields.length && param.fields.every(function (part) { return part.type === 'enum' && part.options })) {
 			rule.fields = param.fields.map(function (part) { return { label: part.label, options: part.options } })
@@ -198,6 +200,7 @@
 			else if (setting.param.type === 'multi') { f.kind = 'text'; f.options = null }
 			else if (setting.param.type === 'hexbytes' && f.kind !== 'time') { f.kind = 'hex'; f.options = null }
 			else if (setting.param.type === 'bcd') { f.kind = 'text'; f.options = null }
+			else if (setting.param.type === 'int64le') { f.kind = 'text'; f.options = null; if (!f.unit) f.unit = (d.dec && d.dec.unit) || '' }
 			else if (setting.param.type === 'enum' && setting.param.options && !f.options) { f.kind = 'enum'; f.options = setting.param.options }
 		}
 		return Object.assign(f, DISPLAY[k] || {})
@@ -330,6 +333,13 @@
 			for (let index = 7; index > 0; index--) units = (units << 8n) | BigInt(raw[index])
 			return presetCodec.unitsToM3(units, base)
 		}
+		if (param.type === 'int64le') {
+			if (raw.length !== 8) return undefined
+			let v = 0n
+			for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(raw[i] & 0xff)
+			if (v >= (1n << 63n)) v -= (1n << 64n)
+			return v.toString()
+		}
 		let offset = 0
 		function number(part) {
 			if (part.bits) {
@@ -385,6 +395,13 @@
 			const parts = text.split(/[,，]/)
 			if (parts.length !== param.fields.length) return undefined
 			return param.fields.map(function (part, index) { return presetCodec.settingNumber(part, parts[index]) })
+		}
+		if (param.type === 'int64le') {
+			const s = String(text).trim()
+			if (!/^-?\d+$/.test(s)) return undefined
+			const v = BigInt(s)
+			if (v < -(1n << 63n) || v > ((1n << 63n) - 1n)) return undefined
+			return v.toString()
 		}
 		return presetCodec.settingNumber(param, text)
 	}
@@ -507,6 +524,12 @@
 			return raw
 		}
 		if (param && param.type === 'bcd' && typeof raw === 'string') return raw
+		if (param && param.type === 'int64le' && typeof raw === 'string') {
+			const parts = k.split(':')
+			const def = parts.length === 2 ? schemaDef(+parts[0], +parts[1]) : null
+			const unit = def && def.dec && def.dec.unit ? def.dec.unit : ''
+			return unit ? (raw + ' ' + unit) : raw
+		}
 		if (param && param.type === 'multi' && Array.isArray(raw)) {
 			return param.fields.map(function (part, index) {
 				const value = raw[index]
