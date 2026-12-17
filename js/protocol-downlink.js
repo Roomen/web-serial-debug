@@ -77,7 +77,45 @@
 		return a
 	}
 
+	const INT64_MIN = -(1n << 63n)
+	const INT64_MAX = (1n << 63n) - 1n
+	const UINT64_MAX = (1n << 64n) - 1n
+
+	function isBigIntType(type) {
+		return type === 'int64le' || type === 'int64be' || type === 'uint64le' || type === 'uint64be'
+	}
+
+	function parseBigIntInput(raw) {
+		if (typeof raw === 'bigint') return raw
+		const s = String(raw == null ? '' : raw).trim()
+		if (!s) return null
+		if (/^-?\d+$/.test(s) || /^0x[0-9a-fA-F]+$/i.test(s)) return BigInt(s)
+		return null
+	}
+
+	function bigintToBytes(v, type) {
+		if (typeof v !== 'bigint') return null
+		const signed = type.indexOf('int64') === 0
+		if (signed) {
+			if (v < INT64_MIN || v > INT64_MAX) return null
+		} else {
+			if (v < 0n || v > UINT64_MAX) return null
+		}
+		let u = v < 0n ? (1n << 64n) + v : v
+		const bytes = new Array(8)
+		const be = type.slice(-2) === 'be'
+		for (let i = 0; i < 8; i++) {
+			bytes[be ? (7 - i) : i] = Number(u & 0xffn)
+			u >>= 8n
+		}
+		return bytes
+	}
+
 	function numToBytes(val, type) {
+		if (isBigIntType(type)) {
+			const parsed = parseBigIntInput(val)
+			return parsed == null ? [] : (bigintToBytes(parsed, type) || [])
+		}
 		const n = Number(val)
 		if (!Number.isFinite(n)) return []
 		switch (type) {
@@ -201,6 +239,10 @@
 			case 'uint32be': return '(uint32 BE)'
 			case 'int32le': return '(int32 LE)'
 			case 'int32be': return '(int32 BE)'
+			case 'int64le': return '(int64 LE)'
+			case 'int64be': return '(int64 BE)'
+			case 'uint64le': return '(uint64 LE)'
+			case 'uint64be': return '(uint64 BE)'
 			case 'bcd':
 			case 'bcd_le': return '(BCD LE)'
 			case 'bcd_be': return '(BCD BE)'
@@ -285,6 +327,10 @@
 			const s = String(rawVal == null ? '' : rawVal).trim()
 			if (!s) return opts.allowEmpty ? [] : null
 			return hexToBytes(s, fillLen)
+		}
+		if (isBigIntType(type)) {
+			const v = parseBigIntInput(rawVal)
+			return v == null ? null : bigintToBytes(v, type)
 		}
 		if (isNumericType(type)) {
 			const scale = opts.scale != null ? Number(opts.scale) : 1
@@ -755,6 +801,12 @@
 			const hasBits = Array.isArray(p.fields) && p.fields.some(function (f) { return f && f.bits != null })
 			setParamUnit(hasBits && bytes && bytes.length ? '= 0x' + bytesToHexSpaced(bytes) : '', false)
 			return bytes && bytes.length ? bytes : null
+		}
+		if (isBigIntType(p.type)) {
+			const s = paramVal ? paramVal.value.trim() : ''
+			const bytes = encodeFieldValue(p.type, s, p)
+			setParamUnit(bytes ? paramUnitHint(p.type) : (s ? '超出 64 位整数范围或格式无效' : paramUnitHint(p.type)), !bytes)
+			return bytes
 		}
 		return encodeFieldValue(_currentParamType || p.type, paramVal ? paramVal.value : '', p)
 	}
@@ -1252,6 +1304,15 @@
 					setParamUnit('', false)
 					renderMultiFields(preset.param.fields || [])
 					_currentParamType = 'multi'
+				} else if (isBigIntType(preset.param.type)) {
+					paramVal.type = 'text'
+					paramVal.style.display = ''
+					paramVal.style.width = '160px'
+					paramSelEnum.style.display = 'none'
+					paramVal.value = preset.param.default != null ? String(preset.param.default) : '0'
+					paramVal.placeholder = preset.param.placeholder || '整数值'
+					setParamUnit(paramUnitHint(preset.param.type), false)
+					_currentParamType = preset.param.type
 				} else {
 					paramVal.type = 'text'
 					paramVal.style.display = ''

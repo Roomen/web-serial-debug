@@ -323,6 +323,30 @@ assert.strictEqual(sandbox.window.ProtocolDownlink.encodeFieldValue('ascii', '',
 	assert.strictEqual(unit.textContent, '= 0x00')
 	selectPreset('设置 LCD 显示单位')
 	assert.strictEqual(unit.textContent, '= 0x00')
+
+	// 切换到 设置检定流量值（int64le）→ 正/负/极大极小值正常生成，非法/越界清空 tlvInput 并标红
+	selectPreset('设置检定流量值')
+	assert.strictEqual(input.style.display, '')
+	assert.strictEqual(unit.textContent, '(int64 LE)')
+	assert.strictEqual(unit.classList.contains('is-error'), false)
+	for (const val of ['0', '-5000', '9223372036854775807', '-9223372036854775808']) {
+		input.value = val
+		input.dispatchEvent({ type: 'input' })
+		const parsed = preview()
+		assert.strictEqual(parsed.ok, true)
+		assert.strictEqual(parsed.tlv[0].tag, 30)
+		assert.strictEqual(parsed.tlv[0].items[0].id, 22)
+		assert.strictEqual(parsed.tlv[0].items[0].decoded, val + ' mL')
+		assert.strictEqual(unit.classList.contains('is-error'), false)
+	}
+	for (const bad of ['9223372036854775808', '-9223372036854775809', '12.3', 'abc']) {
+		input.value = bad
+		input.dispatchEvent({ type: 'input' })
+		assert.strictEqual(dom['serial-protocol-down-tlv'].value, '')
+		assert.strictEqual(dom['serial-protocol-down-preview'].value, '')
+		assert.strictEqual(unit.classList.contains('is-error'), true)
+	}
+
 	dom['serial-protocol-down-func'].value = '0x03'
 	dom['serial-protocol-down-func'].dispatchEvent({ type: 'change' })
 	for (const [name, id, raw] of [
@@ -456,5 +480,46 @@ assert.equal(ultraQueryParsed.ok, true)
 assert.equal(ultraQueryParsed.tlv[0].tag, 10)
 assert.equal(ultraQueryParsed.tlv[0].items[0].id, 30)
 assert.deepStrictEqual(Array.from(ultraQueryFrame.subarray(18, 22)), [0x0A, 0x01, 0x00, 0x1E])
+
+// 10. Tag30 ID21（超声管道号 7B LE BCD）与 ID22（检定流量值 8B int64 LE）预设、编解码与搜索命中
+{
+	const flat = presets.flatMap(g => g.items)
+	const pipePreset = flat.find(it => it.name === '设置超声管道号')
+	const flowPreset = flat.find(it => it.name === '设置检定流量值')
+	assert.ok(pipePreset && pipePreset.param.type === 'bcd' && pipePreset.param.fillLen === 7)
+	assert.ok(flowPreset && flowPreset.param.type === 'int64le')
+
+	const pipeBytes = codec.settingBytes(pipePreset.param, '26019078563412')
+	assert.deepStrictEqual(Array.from(pipeBytes), [0x12, 0x34, 0x56, 0x78, 0x90, 0x01, 0x26])
+	const pipeFrame = sandbox.window.skBuildDownFrame({
+		funcCode: '0x01', version: 2, time: new Date('2026-01-01T00:00:00Z'), frameSeq: 1,
+		tlv: [{ tag: 30, items: [{ id: 21, value: pipeBytes }] }],
+	})
+	const pipeParsed = sandbox.window.skParseFrame(pipeFrame, {})
+	assert.strictEqual(pipeParsed.tlv[0].items[0].decoded, '26019078563412')
+
+	for (const val of ['0', '305419896', '-5000', '9223372036854775807', '-9223372036854775808']) {
+		const b1 = sandbox.window.ProtocolDownlink.encodeFieldValue('int64le', val, flowPreset.param)
+		const b2 = codec.settingBytes(flowPreset.param, val)
+		assert.deepStrictEqual(b1, b2)
+		assert.strictEqual(b2.length, 8)
+		const f = sandbox.window.skBuildDownFrame({
+			funcCode: '0x01', version: 2, time: new Date('2026-01-01T00:00:00Z'), frameSeq: 2,
+			tlv: [{ tag: 30, items: [{ id: 22, value: b2 }] }],
+		})
+		const p = sandbox.window.skParseFrame(f, {})
+		assert.strictEqual(p.tlv[0].items[0].decoded, val + ' mL')
+	}
+
+	for (const bad of ['9223372036854775808', '-9223372036854775809', 'abc', '12.3']) {
+		assert.strictEqual(sandbox.window.ProtocolDownlink.encodeFieldValue('int64le', bad, flowPreset.param), null)
+		assert.throws(() => codec.settingBytes(flowPreset.param, bad))
+	}
+
+	assert.ok(codec.filterPresets(presets, '0x03', '管道号').flatMap(g => g.filtered).some(it => it.name === '查询超声波表参数'))
+	assert.ok(codec.filterPresets(presets, '0x03', '检定流量').flatMap(g => g.filtered).some(it => it.name === '查询超声波表参数'))
+	assert.ok(codec.filterPresets(presets, '0x01', '管道号').flatMap(g => g.filtered).some(it => it.name === '设置超声管道号'))
+	assert.ok(codec.filterPresets(presets, '0x01', '检定流量').flatMap(g => g.filtered).some(it => it.name === '设置检定流量值'))
+}
 
 console.log('sek-presets.cjs: all assertions passed')

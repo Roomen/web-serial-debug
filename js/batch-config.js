@@ -25,6 +25,7 @@
 		uint8: 1, int8: 1,
 		uint16le: 1, uint16be: 1, int16le: 1, int16be: 1,
 		uint32le: 1, uint32be: 1, int32le: 1, int32be: 1,
+		uint64le: 1, uint64be: 1, int64le: 1, int64be: 1,
 		enum: 1
 	}
 
@@ -136,6 +137,25 @@
 
 	function isNumericType(type) {
 		return ['uint8', 'int8', 'uint16le', 'uint16be', 'int16le', 'int16be', 'uint32le', 'uint32be', 'int32le', 'int32be'].indexOf(type) !== -1
+	}
+
+	function isBigIntType(type) {
+		return type === 'int64le' || type === 'int64be' || type === 'uint64le' || type === 'uint64be'
+	}
+
+	function bigintToBytes(v, type) {
+		const signed = type.indexOf('int64') === 0
+		const min = signed ? -(1n << 63n) : 0n
+		const max = signed ? ((1n << 63n) - 1n) : ((1n << 64n) - 1n)
+		if (v < min || v > max) return null
+		let u = v < 0n ? (1n << 64n) + v : v
+		const bytes = new Array(8)
+		const be = type.slice(-2) === 'be'
+		for (let i = 0; i < 8; i++) {
+			bytes[be ? (7 - i) : i] = Number(u & 0xffn)
+			u >>= 8n
+		}
+		return bytes
 	}
 
 	// ---------- 协议识别与预设索引 ----------
@@ -250,6 +270,17 @@
 			const val = parseInt(key, 10)
 			if (isNaN(val)) throw new Error(name + ' 枚举值非法')
 			return numToBytesLE(val & 0xff, param.valueType || 'uint8')
+		}
+		if (isBigIntType(type)) {
+			const raw = String(entry.value == null ? '' : entry.value).trim()
+			if (!/^-?\d+$/.test(raw)) throw new Error(name + ' 数值非法')
+			const stepRaw = entry.step == null || String(entry.step).trim() === '' ? '0' : String(entry.step).trim()
+			if (!/^-?\d+$/.test(stepRaw)) throw new Error(name + ' 步进须为整数')
+			const val = BigInt(raw) + BigInt(k || 0) * BigInt(stepRaw)
+			if (type.indexOf('uint') === 0 && val < 0n) throw new Error(name + ' 数值须为不小于0的整数')
+			const bytes = bigintToBytes(val, type)
+			if (!bytes) throw new Error(name + ' 数值超出 64 位整数范围')
+			return bytes
 		}
 		if (isNumericType(type)) {
 			const baseVal = parseInt(entry.value, 10)
