@@ -1375,7 +1375,7 @@
                                         </div>
                                         <div class="blu-span-ticks" id="blu-span-ticks"></div>
                                     </div>
-                                    <input type="text" class="blu-span-input" id="blu-span-input" spellcheck="false" autocomplete="off" title="输入窗口时长后回车，如 250ms、3s、1.5min（纯数字按秒）" value="--">
+                                    <input type="text" class="blu-span-input" id="blu-span-input" spellcheck="false" autocomplete="off" title="输入窗口时长后回车，如 250ms、3s、5min（最长 10min，纯数字按秒）" value="--">
                                 </div>
                                 <span class="blu-ctl-sep"></span>
                                 <div class="blu-ctl-group">
@@ -1394,7 +1394,7 @@
                                 <span class="blu-ctl-sep"></span>
                                 <div class="blu-ctl-group blu-y-scale-group">
                                     <span class="blu-ctl-label">Y 轴</span>
-                                    <select id="blu-y-scale" class="blu-y-scale-select" title="Y 轴刻度：Linear 线性 · Log 真对数 · Symlog 近零线性/大电流压缩">
+                                    <select id="blu-y-scale" class="blu-y-scale-select" title="Y 轴刻度：Linear 线性 · Log 正值对数（非正值显示在零基线） · Symlog 近零线性/大电流压缩">
                                         <option value="linear">Linear</option>
                                         <option value="log">Log</option>
                                         <option value="symlog">Symlog</option>
