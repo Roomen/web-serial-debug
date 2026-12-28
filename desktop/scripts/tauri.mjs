@@ -31,7 +31,13 @@ if (sub === 'dev' || sub === 'build') {
 }
 const bin = join(desktop, 'node_modules', '@tauri-apps', 'cli', 'tauri.js')
 const started = Date.now()
-const r = spawnSync(process.execPath, [bin, ...args], { cwd: desktop, stdio: 'inherit' })
+// 只加速 CI 预览版主程序。Windows 更新助手独立编译，沿用自身的体积优化配置。
+const buildEnv = { ...process.env }
+if (sub === 'build' && channel === 'dev' && process.env.GITHUB_ACTIONS === 'true') {
+	buildEnv.CARGO_PROFILE_RELEASE_LTO = 'off'
+	buildEnv.CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
+}
+const r = spawnSync(process.execPath, [bin, ...args], { cwd: desktop, stdio: 'inherit', env: buildEnv })
 if (r.status === 0 && sub === 'build' && !skipPackage) {
 	if (windows) {
 		buildHelper(target, args.includes('--debug'))
