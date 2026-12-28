@@ -16,8 +16,8 @@
 	const DEFAULT_VIEW_POINTS = 2000
 	// 顶部大数字刷新：过快会看不清，约 2 次/秒足够
 	const DIGIT_UI_HZ = 2
-	// X 缩小下限按时长算：旧 X_ZOOM_MIN=0.005 → 约 4s@100k；现默认可缩到约 2 分钟窗口
-	const MAX_VIEW_DURATION_SEC = 120
+	// X 缩小下限按时长算：和窗口输入框、滑杆共用上限
+	const MAX_VIEW_DURATION_SEC = 600
 	const X_ZOOM_MIN_HARD = 1e-6
 	const X_ZOOM_MAX = 2000
 	const MIN_VIEW_POINTS = 4
@@ -5006,15 +5006,16 @@
 		return f
 	}
 
-	/** Pure log：y = log10(max(floor, v))；负/零 clamp 到 floor（不污染线性统计） */
+	/** 正值按对数映射，floor 下方单独留一格作零基线，非正值仅在绘图时归零。 */
 	function logMap(v) {
 		const floor = logFloorUA > 0 ? logFloorUA : LOG_FLOOR_DEFAULT_UA
-		if (!isFinite(v) || v <= floor) return Math.log10(floor)
-		return Math.log10(v)
+		if (v <= 0) return Math.log10(floor) - 1
+		return Math.log10(isFinite(v) ? Math.max(floor, v) : floor)
 	}
 
 	function logUnmap(lv) {
 		if (!isFinite(lv)) return logFloorUA
+		if (lv <= logMap(0)) return 0
 		return Math.pow(10, lv)
 	}
 
@@ -5120,25 +5121,14 @@
 	/**
 	 * Log 自动量程：decade snap + 半 decade 边距；返回映射域 [mapMin, mapMax]。
 	 */
-	function computeLogAutoMapRange(yMinRaw, yMaxRaw, minPositive) {
+	function computeLogAutoMapRange(yMaxRaw, minPositive) {
 		logFloorUA = adaptLogFloor(minPositive)
 		const floor = logFloorUA
-		let loLin = (minPositive > 0 && isFinite(minPositive)) ? minPositive : floor
-		let hiLin = isFinite(yMaxRaw) ? yMaxRaw : floor * 10
-		if (!(hiLin > 0) || !isFinite(hiLin)) hiLin = floor * 10
-		loLin = Math.max(floor, loLin)
-		hiLin = Math.max(hiLin, loLin * 1.01)
-		// decade snap：下取 floor decade，上取 ceil decade；半 decade 边距
-		let mapMin = Math.floor(Math.log10(loLin))
-		let mapMax = Math.ceil(Math.log10(hiLin))
-		// 至少 1 decade，避免贴死
-		if (mapMax - mapMin < 1) mapMax = mapMin + 1
-		// 数据贴近边界时加半 decade 边距
-		const loM = Math.log10(loLin)
+		const mapMin = logMap(0)
+		const hiLin = yMaxRaw > 0 && isFinite(yMaxRaw) ? Math.max(floor, yMaxRaw) : floor
 		const hiM = Math.log10(hiLin)
-		if (loM - mapMin < 0.15) mapMin -= 0.5
+		let mapMax = Math.ceil(hiM)
 		if (mapMax - hiM < 0.15) mapMax += 0.5
-		if (mapMax <= mapMin) mapMax = mapMin + 1
 		return { mapMin: mapMin, mapMax: mapMax, floor: floor }
 	}
 
@@ -5415,8 +5405,8 @@
 			if (yScaleMode === 'log') {
 				if (!yAxisLocked) logFloorUA = adaptLogFloor(minPositive)
 				else if (lockSnapFloorUA != null) logFloorUA = lockSnapFloorUA
-				mapYMin = logMap(Math.max(logFloorUA, view.yMin))
-				mapYMax = logMap(Math.max(logFloorUA, view.yMax))
+				mapYMin = logMap(view.yMin)
+				mapYMax = logMap(view.yMax)
 			} else if (yScaleMode === 'symlog') {
 				if (yAxisLocked && lockSnapLinthreshUA != null) symlogLinthreshUA = lockSnapLinthreshUA
 				mapYMin = symlogMap(view.yMin)
@@ -5435,7 +5425,7 @@
 			mapYMin = yAutoDispMin
 			mapYMax = yAutoDispMax
 		} else if (yScaleMode === 'log') {
-			const lr = computeLogAutoMapRange(yMin, yMax, minPositive)
+			const lr = computeLogAutoMapRange(yMax, minPositive)
 			// Log：decade 滞回更强（shrink 需缩到半 decade 级），减少脉冲狂跳
 			const hy = applyYAutoHysteresis(lr.mapMin, lr.mapMax, {
 				shrinkRatio: 0.5,
@@ -5530,6 +5520,17 @@
 			symlogLinthreshUA: symlogLinthreshUA,
 		}
 
+		const hoverIndex = hover && !(drag && drag.moved) ? fromX(hover.x) : null
+		const hoverCurrent = hoverIndex == null ? NaN : ringIAt(hoverIndex)
+		const hoverY = isFinite(hoverCurrent) ? toY(hoverCurrent) : NaN
+		const showCurrent = hoverY >= margin.top && hoverY <= margin.top + ph
+
+		// 只避让悬停读数，保留对应的网格线。
+		function drawYTick(label, y) {
+			if (showCurrent && Math.abs(y - hoverY) < 15) return
+			ctx.fillText(label, margin.left - 4, y + 3)
+		}
+
 		// ---- Y 网格：Log/Symlog 在线性值空间选 tick 再映射；线性仍 nice 等分 ----
 		function drawYGridLine(valLin, style) {
 			const y = toY(valLin)
@@ -5568,7 +5569,7 @@
 					ctx.fillStyle = muted
 					ctx.font = '9px monospace'
 					ctx.textAlign = 'right'
-					ctx.fillText(fmtCurrentTick(ticks.minor[i]), margin.left - 4, y + 3)
+					drawYTick(fmtCurrentTick(ticks.minor[i]), y)
 				}
 			}
 			for (let i = 0; i < ticks.major.length; i++) {
@@ -5577,7 +5578,7 @@
 				ctx.fillStyle = muted
 				ctx.font = '10px monospace'
 				ctx.textAlign = 'right'
-				ctx.fillText(fmtCurrentTick(ticks.major[i]), margin.left - 4, y + 3)
+				drawYTick(fmtCurrentTick(ticks.major[i]), y)
 			}
 		} else if (yScaleMode === 'symlog') {
 			const linLo = unmapYValue(mapYMin)
@@ -5591,7 +5592,7 @@
 				ctx.fillStyle = muted
 				ctx.font = '10px monospace'
 				ctx.textAlign = 'right'
-				ctx.fillText(fmtCurrentTick(ticks.major[i]), margin.left - 4, y + 3)
+				drawYTick(fmtCurrentTick(ticks.major[i]), y)
 			}
 		} else {
 			ctx.strokeStyle = grid
@@ -5607,12 +5608,13 @@
 				ctx.fillStyle = muted
 				ctx.font = '10px monospace'
 				ctx.textAlign = 'right'
-				ctx.fillText(fmtCurrent(val).replace(' ', ''), margin.left - 4, y + 3)
+				drawYTick(fmtCurrent(val).replace(' ', ''), y)
 			}
 		}
 
-		// 0 µA 参考线：线性轴；Symlog 也可画 0（真正穿过 0）
-		if ((yScaleMode === 'linear' || yScaleMode === 'symlog') && mapYMin <= 0 && mapYMax >= 0) {
+		// Log 的零基线在正值刻度下方，其余模式的零点映射为 0。
+		const zeroMap = mapVal(0)
+		if (mapYMin <= zeroMap && zeroMap <= mapYMax) {
 			const y0 = toY(0)
 			if (y0 >= margin.top - 0.5 && y0 <= margin.top + ph + 0.5) {
 				ctx.save()
@@ -5627,7 +5629,7 @@
 				ctx.fillStyle = fg
 				ctx.font = 'bold 10px monospace'
 				ctx.textAlign = 'right'
-				ctx.fillText('0', margin.left - 4, y0 + 3)
+				drawYTick('0', y0)
 				ctx.textAlign = 'left'
 				ctx.font = '10px monospace'
 				ctx.fillStyle = muted
@@ -5653,6 +5655,15 @@
 			ctx.restore()
 		}
 
+		let timeLabel = null
+		if (hoverIndex != null) {
+			const text = fmtTimeAxis(indexToTime(hoverIndex))
+			ctx.font = 'bold 10px monospace'
+			const width = Math.ceil(ctx.measureText(text).width) + 10
+			const x = toX(hoverIndex)
+			const left = Math.max(margin.left, Math.min(w - width, x - width / 2))
+			timeLabel = { text, x, left, width }
+		}
 		const xTicks = 6
 		for (let g = 0; g <= xTicks; g++) {
 			const x = margin.left + (g / xTicks) * pw
@@ -5665,7 +5676,12 @@
 			ctx.fillStyle = muted
 			ctx.font = '10px monospace'
 			ctx.textAlign = 'center'
-			ctx.fillText(fmtTimeAxis(t), x, margin.top + ph + 14)
+			const label = fmtTimeAxis(t)
+			if (timeLabel) {
+				const halfWidth = ctx.measureText(label).width / 2 + 3
+				if (x + halfWidth > timeLabel.left && x - halfWidth < timeLabel.left + timeLabel.width) continue
+			}
+			ctx.fillText(label, x, margin.top + ph + 14)
 		}
 
 		/**
@@ -5944,30 +5960,48 @@
 			}
 		}
 
-		if (hover && !(drag && drag.moved)) {
-			const hx = Math.max(margin.left, Math.min(margin.left + pw, hover.x))
-			const hli = fromX(hx)
-			const hi = ringIAt(hli)
-			const px = toX(hli)
-			const py = toY(hi)
+		if (timeLabel) {
+			const px = timeLabel.x
+			const currentLabel = fmtCurrent(hoverCurrent)
 			ctx.strokeStyle = muted
 			ctx.lineWidth = 1
 			ctx.setLineDash([3, 3])
 			ctx.beginPath()
 			ctx.moveTo(px, margin.top)
 			ctx.lineTo(px, margin.top + ph)
+			if (showCurrent) {
+				ctx.moveTo(margin.left, hoverY)
+				ctx.lineTo(margin.left + pw, hoverY)
+			}
 			ctx.stroke()
 			ctx.setLineDash([])
-			ctx.fillStyle = accent
-			ctx.beginPath()
-			ctx.arc(px, py, 3, 0, Math.PI * 2)
-			ctx.fill()
+			if (showCurrent) {
+				ctx.fillStyle = accent
+				ctx.beginPath()
+				ctx.arc(px, hoverY, 3, 0, Math.PI * 2)
+				ctx.fill()
+			}
+
+			function drawAxisLabel(text, left, centerY, width) {
+				ctx.fillStyle = fg
+				ctx.fillRect(left, centerY - 8, width, 16)
+				ctx.fillStyle = bg
+				ctx.fillText(text, left + width / 2, centerY, width - 6)
+			}
+			ctx.save()
+			ctx.font = 'bold 10px monospace'
+			ctx.textAlign = 'center'
+			ctx.textBaseline = 'middle'
+			drawAxisLabel(timeLabel.text, timeLabel.left, margin.top + ph + 10, timeLabel.width)
+			if (showCurrent) drawAxisLabel(currentLabel.replace(' ', ''), 0, hoverY, margin.left - 2)
+			ctx.restore()
+
 			// 悬停点浮标：仅当前点信息（选择测量见上方选择浮标，避免重复长串）
 			const rows = [
-				['t', fmtTimeAxis(indexToTime(hli))],
-				['I', fmtCurrent(hi)],
+				['t', timeLabel.text],
+				['I', currentLabel],
 				['U', (setVoltageMv != null && isFinite(setVoltageMv)) ? (setVoltageMv + ' mV') : '--'],
-				['P', fmtPower(hi * setVoltageV())],
+				['P', fmtPower(hoverCurrent * setVoltageV())],
 			]
 			drawFloatBox(rows, px, hover.y, { offsetX: 12, centerY: true })
 		}
@@ -6546,15 +6580,15 @@
 			fmtFreq(1 / samplePeriodSec) + (file.name ? ' · ' + file.name : ''))
 	}
 
-	// 窗口调节轴：对数刻度，吸附 1/3/5 档；10s 以上改用 30s/1min/2min，比 50s/100s 更符合直觉
+	// 窗口调节轴：对数刻度，吸附 1/3/5 档；30s 以上按分钟分档
 	const SPAN_AXIS_MIN_SEC = 0.001
 	const SPAN_AXIS_MAX_SEC = MAX_VIEW_DURATION_SEC
 	const SPAN_DETENTS = [
 		0.001, 0.003, 0.005, 0.01, 0.03, 0.05, 0.1, 0.3, 0.5,
-		1, 3, 5, 10, 30, 60, 120
+		1, 3, 5, 10, 30, 60, 120, 300, 600
 	]
 	const SPAN_TICKS = [
-		[0.001, '1ms'], [0.01, '10ms'], [0.1, '100ms'], [1, '1s'], [10, '10s'], [60, '1min']
+		[0.001, '1ms'], [0.01, '10ms'], [0.1, '100ms'], [1, '1s'], [10, '10s'], [60, '1min'], [600, '10min']
 	]
 	let spanDragging = false
 
